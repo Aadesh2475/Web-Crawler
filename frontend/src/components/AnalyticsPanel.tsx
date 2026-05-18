@@ -23,6 +23,7 @@ function getTopicColor(topic: string, idx: number) {
   return TOPIC_COLORS[topic];
 }
 
+
 // ─── Timeline Chart ──────────────────────────────────────────────────────────
 
 interface TimelineRow { date: string; topic: string; count: number; }
@@ -41,6 +42,7 @@ function TimelineChart({ days = 14 }: { days?: number }) {
         const pivot: Record<string, Record<string, number>> = {};
         const topicSet = new Set<string>();
         for (const row of rows) {
+          if (!row.topic || !row.date) continue;
           topicSet.add(row.topic);
           if (!pivot[row.date]) pivot[row.date] = {};
           pivot[row.date][row.topic] = row.count;
@@ -50,46 +52,73 @@ function TimelineChart({ days = 14 }: { days?: number }) {
         setData(
           Object.entries(pivot)
             .sort(([a], [b]) => a.localeCompare(b))
-            .map(([date, counts]) => ({ date, ...counts }))
+            .map(([date, counts]) => {
+              const row: Record<string, number | string> = { date };
+              for (const t of topicList) {
+                row[t] = counts[t] ?? 0;
+              }
+              return row;
+            })
         );
       })
-      .catch(() => {})
+      .catch((e) => console.error("Timeline data load failed:", e))
       .finally(() => setLoading(false));
   }, [days]);
 
-  if (loading) return <div className="skeleton" style={{ height: 200, borderRadius: 8 }} />;
-  if (!data.length) return <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No timeline data yet.</p>;
+  if (loading) return <div className="skeleton" style={{ height: 260, width: '100%', borderRadius: 8 }} />;
+  if (!data.length) return <p style={{ fontSize: 13, color: 'var(--text-muted)', padding: '20px 0' }}>No timeline data yet.</p>;
 
   return (
-    <ResponsiveContainer width="100%" height={260}>
-      <LineChart data={data} margin={{ top: 10, right: 20, left: -10, bottom: 0 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-        <XAxis dataKey="date" tick={{ fontSize: 10, fill: 'var(--text-muted)' }} />
-        <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: 'var(--text-muted)' }} />
-        <Tooltip
-          contentStyle={{ fontSize: 12, background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 6 }}
-          labelStyle={{ fontWeight: 600 }}
-        />
-        <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 10, paddingTop: 10 }} />
-        {topics.map((t, i) => (
-          <Line
-            key={t}
-            type="monotone"
-            dataKey={t}
-            stroke={getTopicColor(t, i)}
-            strokeWidth={2}
-            dot={false}
-            activeDot={{ r: 4 }}
+    <div style={{ width: '100%', height: 260 }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={data} margin={{ top: 10, right: 20, left: -10, bottom: 0 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+          <XAxis dataKey="date" tick={{ fontSize: 10, fill: 'var(--text-muted)' }} />
+          <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: 'var(--text-muted)' }} />
+          <Tooltip
+            contentStyle={{ fontSize: 12, background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 6 }}
+            labelStyle={{ fontWeight: 600 }}
           />
-        ))}
-      </LineChart>
-    </ResponsiveContainer>
+          <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 10, paddingTop: 10 }} />
+          {topics.map((t, i) => (
+            <Line
+              key={t}
+              type="monotone"
+              dataKey={t}
+              stroke={getTopicColor(t, i)}
+              strokeWidth={2}
+              dot={false}
+              activeDot={{ r: 4 }}
+            />
+          ))}
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
   );
 }
 
 // ─── Source Breakdown Chart ───────────────────────────────────────────────────
 
 interface SourceRow { topic: string; source: string; count: number; }
+
+const SOURCE_LABELS: Record<string, string> = {
+  gnews: 'Google News',
+  news: 'Global News Web',
+  reddit: 'Reddit Intelligence',
+  arxiv: 'arXiv Research',
+  wikipedia: 'Wikipedia Docs',
+  social: 'Social Networks',
+  x: 'X / Twitter',
+  instagram: 'Instagram Intel',
+  facebook: 'Facebook Feed',
+  tweet: 'X / Twitter'
+};
+
+function formatSourceName(src: string): string {
+  if (!src) return 'Unknown Source';
+  if (SOURCE_LABELS[src.toLowerCase()]) return SOURCE_LABELS[src.toLowerCase()];
+  return src.charAt(0).toUpperCase() + src.slice(1);
+}
 
 function SourcePieChart({ topic }: { topic?: string | null }) {
   const [data, setData] = useState<{ name: string; value: number }[]>([]);
@@ -104,43 +133,48 @@ function SourcePieChart({ topic }: { topic?: string | null }) {
         // Aggregate by source (across topics if no filter)
         const agg: Record<string, number> = {};
         for (const row of rows) {
-          agg[row.source] = (agg[row.source] ?? 0) + row.count;
+          if (!row.source) continue;
+          const formattedName = formatSourceName(row.source);
+          agg[formattedName] = (agg[formattedName] ?? 0) + row.count;
         }
         setData(Object.entries(agg).map(([name, value]) => ({ name, value })));
       })
-      .catch(() => {})
+      .catch((e) => console.error("Source distribution data load failed:", e))
       .finally(() => setLoading(false));
   }, [topic]);
 
-  if (loading) return <div className="skeleton" style={{ height: 200, borderRadius: 8 }} />;
-  if (!data.length) return <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No source data yet.</p>;
+  if (loading) return <div className="skeleton" style={{ height: 200, width: '100%', borderRadius: 8 }} />;
+  if (!data.length) return <p style={{ fontSize: 13, color: 'var(--text-muted)', padding: '20px 0' }}>No source data yet.</p>;
 
   return (
-    <ResponsiveContainer width="100%" height={200}>
-      <PieChart>
-        <Pie
-          data={data}
-          cx="50%"
-          cy="50%"
-          innerRadius={52}
-          outerRadius={80}
-          paddingAngle={3}
-          dataKey="value"
-          nameKey="name"
-          label={({ name, percent }) => `${name} ${((percent ?? 0) * 100).toFixed(0)}%`}
-          labelLine={false}
-        >
-          {data.map((_, i) => (
-            <Cell key={i} fill={COLORS[i % COLORS.length]} />
-          ))}
-        </Pie>
-        <Tooltip
-          contentStyle={{ fontSize: 12, background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 6 }}
-        />
-      </PieChart>
-    </ResponsiveContainer>
+    <div style={{ width: '100%', height: 200 }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <PieChart>
+          <Pie
+            data={data}
+            cx="50%"
+            cy="50%"
+            innerRadius={52}
+            outerRadius={80}
+            paddingAngle={3}
+            dataKey="value"
+            nameKey="name"
+            label={({ name, percent }) => `${name} ${((percent ?? 0) * 100).toFixed(0)}%`}
+            labelLine={false}
+          >
+            {data.map((_, i) => (
+              <Cell key={i} fill={COLORS[i % COLORS.length]} />
+            ))}
+          </Pie>
+          <Tooltip
+            contentStyle={{ fontSize: 12, background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 6 }}
+          />
+        </PieChart>
+      </ResponsiveContainer>
+    </div>
   );
 }
+
 
 // ─── Trending Topics Bar Chart ────────────────────────────────────────────────
 
@@ -153,7 +187,7 @@ function TrendingChart() {
   useEffect(() => {
     fetch(`${API}/topics/trending`)
       .then(r => r.json())
-      .then(json => setData(json.trending ?? []))
+      .then(json => setData(json.data?.trending ?? json.trending ?? []))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);

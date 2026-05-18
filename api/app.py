@@ -613,6 +613,7 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
             return _ok({"alerts": alerts})
 
     @app.route("/predictive/trends", methods=["GET"])
+    @app.route("/stats/predictive-trends", methods=["GET"])
     @_need_db
     def get_predictive_trends():
         """
@@ -962,6 +963,7 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
         return _ok({"data": data})
 
     @app.route("/topics/trending", methods=["GET"])
+    @app.route("/articles/trending", methods=["GET"])
     @_need_db
     def articles_trending():
         """

@@ -180,6 +180,21 @@ class ContentFilter:
         entities = {"PERSON": [], "ORG": [], "GPE": []}
         try:
             import nltk
+            # Ensure required NLTK resources are available
+            for resource in ["punkt", "averaged_perceptron_tagger", "maxent_ne_chunker", "words"]:
+                try:
+                    if resource == "punkt":
+                        nltk.data.find("tokenizers/punkt")
+                    elif resource == "averaged_perceptron_tagger":
+                        nltk.data.find("taggers/averaged_perceptron_tagger")
+                    elif resource == "maxent_ne_chunker":
+                        nltk.data.find("chunkers/maxent_ne_chunker")
+                    elif resource == "words":
+                        nltk.data.find("corpora/words")
+                except LookupError:
+                    logger.info(f"NLTK resource '{resource}' not found. Downloading...")
+                    nltk.download(resource, quiet=True)
+
             sentences = nltk.sent_tokenize(text)
             for sent in sentences:
                 words = nltk.word_tokenize(sent)
