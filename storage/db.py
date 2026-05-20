@@ -249,6 +249,19 @@ class DatabaseManager:
             )
             session.commit()
 
+    def save_article_chunks(self, article_chunks: Dict[int, List[str]]) -> None:
+        """Store chunked texts in article metadata and mark them as embedded."""
+        with self.SessionFactory() as session:
+            for art_id, chunks in article_chunks.items():
+                art = session.query(Article).get(art_id)
+                if art:
+                    meta = dict(art.meta) if isinstance(art.meta, dict) else {}
+                    meta["chunks"] = chunks
+                    art.meta = meta
+                    art.is_embedded = True
+                    art.updated_at = datetime.utcnow()
+            session.commit()
+
     def cleanup_outdated(self, max_age_days: int = 30) -> int:
         """Mark articles older than *max_age_days* as outdated. Returns count."""
         cutoff = datetime.utcnow() - timedelta(days=max_age_days)
@@ -375,7 +388,21 @@ class DatabaseManager:
                     Article.id.desc()
                 )
 
-            return query.limit(limit).offset(offset).all()
+    def get_recent_relevant_articles(
+        self, limit: int = 1000, sources: Optional[List[str]] = None, topics: Optional[List[str]] = None
+    ) -> List[Article]:
+        """Fetch the most recent relevant, non-outdated articles for sparse search indexing."""
+        with self.SessionFactory() as session:
+            query = session.query(Article).filter(Article.is_relevant == True, Article.is_outdated == False)   # noqa: E712
+            if sources:
+                query = query.filter(Article.source.in_(sources))
+            if topics:
+                query = query.filter(Article.topic.in_(topics))
+            return (
+                query.order_by(Article.created_at.desc())
+                .limit(limit)
+                .all()
+            )
 
     def get_stats(self) -> Dict[str, int]:
         """Return aggregate counts for the monitoring dashboard."""

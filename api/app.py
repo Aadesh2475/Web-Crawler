@@ -840,6 +840,8 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
         Body (JSON):
             question  (str, required)
             top_k     (int, optional, 1–20, default 5)
+            sources   (list or str, optional)
+            topics    (list or str, optional)
         """
         body     = request.get_json(silent=True) or {}
         question = body.get("question", "").strip()
@@ -854,18 +856,32 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
         from datetime import datetime
         start_date = body.get("start_date")
         end_date = body.get("end_date")
+        sources = body.get("sources")
+        topics = body.get("topics")
+
+        if isinstance(sources, str):
+            sources = [sources]
+        elif sources is not None:
+            sources = list(sources)
+
+        if isinstance(topics, str):
+            topics = [topics]
+        elif topics is not None:
+            topics = list(topics)
         
         def parse_date(d_str):
             if not d_str: return None
             try: return datetime.fromisoformat(d_str.replace("Z", "+00:00"))
             except ValueError: return None
 
-        logger.info(f"[API /query] '{question[:80]}' (top_k={top_k})")
+        logger.info(f"[API /query] '{question[:80]}' (top_k={top_k}, sources={sources}, topics={topics})")
         result = _rag.query(
             question, 
             top_k=top_k,
             start_date=parse_date(start_date),
-            end_date=parse_date(end_date)
+            end_date=parse_date(end_date),
+            sources=sources,
+            topics=topics
         )
         return _ok(result)
 
@@ -878,6 +894,8 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
         Body (JSON):
             query  (str, required)
             top_k  (int, optional, default 5)
+            sources   (list or str, optional)
+            topics    (list or str, optional)
         """
         body  = request.get_json(silent=True) or {}
         query_text = body.get("query", "").strip()
@@ -892,6 +910,18 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
         from datetime import datetime
         start_date = body.get("start_date")
         end_date = body.get("end_date")
+        sources = body.get("sources")
+        topics = body.get("topics")
+
+        if isinstance(sources, str):
+            sources = [sources]
+        elif sources is not None:
+            sources = list(sources)
+
+        if isinstance(topics, str):
+            topics = [topics]
+        elif topics is not None:
+            topics = list(topics)
         
         def parse_date(d_str):
             if not d_str: return None
@@ -902,7 +932,9 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
             query_text, 
             top_k=top_k,
             start_date=parse_date(start_date), 
-            end_date=parse_date(end_date)
+            end_date=parse_date(end_date),
+            sources=sources,
+            topics=topics
         )
         return _ok({"query": query_text, "count": len(docs), "documents": docs})
 

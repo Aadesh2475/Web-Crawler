@@ -500,12 +500,27 @@ class PipelineOrchestrator:
             return 0
  
         self._emit("status", {"message": f"Generating vector embeddings for {len(articles)} units..."})
+        
+        from processing.chunker import SemanticChunker
+        chunker = SemanticChunker()
+        
         texts, ids = [], []
+        article_chunks = {}
         for art in articles:
-            text = art.summary or art.cleaned_content or ""
-            if len(text) > 50:
-                texts.append(f"{art.title or ''}: {text}")
-                ids.append(art.id)
+            content_to_chunk = art.cleaned_content or art.summary or ""
+            if not content_to_chunk.strip():
+                continue
+                
+            chunks = chunker.split_text(content_to_chunk)
+            if not chunks:
+                chunks = [content_to_chunk]
+                
+            article_chunks[art.id] = chunks
+            
+            for idx, chunk_text in enumerate(chunks):
+                chunk_id = art.id * 1000 + idx
+                texts.append(f"{art.title or ''}: {chunk_text}")
+                ids.append(chunk_id)
  
         if not texts:
             self._emit("status", {"message": "No valid content found for indexing."})
@@ -514,11 +529,11 @@ class PipelineOrchestrator:
         embeddings = self.embedder.embed_batch(texts)
         if embeddings.size > 0:
             self.vector_store.add(embeddings, ids)
-            self.db.mark_as_embedded(ids)
-            logger.info(f"Embedding update: {len(ids)} articles indexed in FAISS.")
-            self._emit("status", {"message": f"Successfully indexed {len(ids)} articles. Intelligence updated."})
+            self.db.save_article_chunks(article_chunks)
+            logger.info(f"Embedding update: {len(ids)} chunks from {len(article_chunks)} articles indexed in FAISS.")
+            self._emit("status", {"message": f"Successfully indexed {len(ids)} chunks from {len(article_chunks)} articles. Intelligence updated."})
  
-        return len(ids)
+        return len(article_chunks)
 
     # ── Cleanup ───────────────────────────────────────────────
 

@@ -104,7 +104,7 @@ def cmd_query(config: dict, question: str) -> None:
     db, vector_store, embedder, rag, _ = init_components(config)
     result = rag.query(question)
 
-    bar = "═" * 60
+    bar = "=" * 60
     print(f"\n{bar}")
     print(f"  Question: {question}")
     print(bar)
