@@ -77,7 +77,7 @@ def init_components(config: dict):
     return db, vector_store, embedder, rag, orchestrator
 
 
-# ── CLI commands ───────────────────────────────────────────────────────────────
+# ── CLI commands ──────────────────────────────────────────────────────────────
 
 def cmd_crawl(config: dict) -> None:
     """Run the full ingestion pipeline once and print a summary."""

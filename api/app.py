@@ -344,6 +344,9 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
 
         if not focus:
             # --- MAIN GRAPH (No Focus) ---
+            # Set of common false-positive entities extracted by generic NER
+            GARBAGE_ENTITIES = {"will", "said", "say", "says", "the", "today", "some", "here", "new", "one", "this", "that", "there", "their", "news", "report", "reported", "reporting", "state", "now", "time", "year", "years", "month", "months", "day", "days", "reuters", "associated press"}
+
             for art in articles:
                 meta = art.meta or {}
                 entities = meta.get("entities", {})
@@ -352,7 +355,7 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
                 all_ents = []
                 for etype in ["PERSON", "ORG", "GPE"]:
                     for name in entities.get(etype, []):
-                        if len(name) > 2:
+                        if len(name) > 2 and name.lower() not in GARBAGE_ENTITIES:
                             # Prefer entity_db type if exists
                             db_type = ENTITY_DB.get(name, {}).get("type", etype)
                             all_ents.append((name, db_type))
@@ -450,13 +453,14 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
             focus_mentions = 0
             focus_sentiment_sum = 0.0
 
+            GARBAGE_ENTITIES = {"will", "said", "say", "says", "the", "today", "some", "here", "new", "one", "this", "that", "there", "their", "news", "report", "reported", "reporting", "state", "now", "time", "year", "years", "month", "months", "day", "days", "reuters", "associated press"}
             for art in articles:
                 meta = art.meta or {}
                 entities = meta.get("entities", {})
                 sentiment = art.sentiment_score or 0.0
                 all_ents_in_art = []
                 for etype in ["PERSON", "ORG", "GPE"]:
-                    all_ents_in_art.extend([(n, etype) for n in entities.get(etype, []) if len(n) > 2])
+                    all_ents_in_art.extend([(n, etype) for n in entities.get(etype, []) if len(n) > 2 and n.lower() not in GARBAGE_ENTITIES])
                 
                 art_names = [n for n, _ in all_ents_in_art]
                 if focus in art_names:
@@ -1126,6 +1130,65 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
         thread.start()
 
         return _ok({"message": "Pipeline started in background.", "topics": topics or _orchestrator.topics})
+
+    @app.route("/pipeline/targeted-run", methods=["POST"])
+    @_need_pipeline
+    def pipeline_targeted_run():
+        """
+        Trigger a rate-limited manual ingestion pipeline for a single topic.
+        """
+        body   = request.get_json(silent=True) or {}
+        topic  = body.get("topic")
+        user_email = body.get("user_email")
+        
+        if not topic or not user_email:
+            return _err("Both 'topic' and 'user_email' are required.", 400)
+            
+        def background_task():
+            try:
+                _orchestrator.run_targeted_ingestion(topic=topic, user_email=user_email, limit=15)
+            except Exception as e:
+                logger.error(f"Targeted pipeline task failed: {e}")
+
+        thread = threading.Thread(target=background_task)
+        thread.start()
+
+        return _ok({"message": "Targeted pipeline started in background.", "topic": topic})
+
+    @app.route("/pipeline/history", methods=["GET"])
+    @_need_db
+    def pipeline_history():
+        """
+        Get the manual scraping history for a specific user.
+        """
+        user_email = request.args.get("user_email")
+        if not user_email:
+            return _err("'user_email' query parameter is required.", 400)
+            
+        from storage.db import PipelineRun
+        with _db.SessionFactory() as session:
+            runs = (
+                session.query(PipelineRun)
+                .filter_by(user_email=user_email, run_type="manual")
+                .order_by(PipelineRun.started_at.desc())
+                .limit(50)
+                .all()
+            )
+            
+            history = []
+            for run in runs:
+                history.append({
+                    "id": run.id,
+                    "run_id": run.run_id,
+                    "status": run.status,
+                    "articles_fetched": run.articles_fetched,
+                    "articles_saved": run.articles_saved,
+                    "duration_seconds": run.duration_seconds,
+                    "started_at": run.started_at.isoformat() if run.started_at else None,
+                    "completed_at": run.completed_at.isoformat() if run.completed_at else None,
+                })
+                
+        return _ok({"history": history})
 
     @app.route("/pipeline/stream")
     def pipeline_stream():

@@ -13,11 +13,12 @@ import SummyAIPanel       from '@/components/SummyAIPanel';
 import AgentManager       from '@/components/AgentManager';
 import TelemetryPanel     from '@/components/TelemetryPanel';
 import KnowledgeGraph     from '@/components/KnowledgeGraph';
+import ScrapingEngine     from '@/components/ScrapingEngine';
 import PredictiveTrends   from '@/components/PredictiveTrends';
 import DossierCanvas      from '@/components/DossierCanvas';
 import { Download } from 'lucide-react';
 
-type View = 'feed' | 'pipeline' | 'analytics' | 'telemetry' | 'graph' | 'summy' | 'dossier';
+type View = 'feed' | 'pipeline' | 'analytics' | 'telemetry' | 'graph' | 'summy' | 'dossier' | 'scraping';
 
 const MIN_AI_W = 280;
 const MAX_AI_W = 560;
@@ -36,6 +37,7 @@ export default function DashboardPage() {
   const [view, setView]               = useState<View>('feed');
   const [queryResult, setQueryResult] = useState<QR | null>(null);
   const [feedKey, setFeedKey]         = useState(0);
+  const [scrapingEntity, setScrapingEntity] = useState<string>('');
 
   // SummyAI — closed by default
   const [aiOpen, setAiOpen]       = useState(false);
@@ -116,7 +118,12 @@ export default function DashboardPage() {
           view={view}
           onViewChange={v => {
             if (v === 'summy') { setAiOpen(o => !o); }
-            else setView(v as View);
+            else {
+              if (v === 'scraping') {
+                setScrapingEntity('');
+              }
+              setView(v as View);
+            }
           }}
           aiOpen={aiOpen}
         />
@@ -151,7 +158,14 @@ export default function DashboardPage() {
             )}
 
             {view === 'graph' && (
-              <KnowledgeGraph />
+              <KnowledgeGraph onScrapeEntity={(e) => { setScrapingEntity(e); setView('scraping'); }} />
+            )}
+
+            {view === 'scraping' && (
+              <ScrapingEngine 
+                initialEntity={scrapingEntity} 
+                onComplete={() => { fetchMeta(); setFeedKey(k => k + 1); }} 
+              />
             )}
 
             {view === 'pipeline' && (

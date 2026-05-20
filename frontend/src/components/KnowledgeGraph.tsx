@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { useSession } from 'next-auth/react';
 import { api } from '@/lib/api';
 import { Network, RefreshCw, ArrowLeft, ExternalLink, Building2, User, Globe2, Layers, Briefcase, Activity } from 'lucide-react';
 import dynamic from 'next/dynamic';
@@ -37,7 +38,9 @@ const TYPE_COLOR: Record<string, string> = {
 
 const TOPICS = ['', 'technology', 'geopolitics', 'finance', 'artificial intelligence', 'climate change', 'health'];
 
-export default function KnowledgeGraph() {
+export default function KnowledgeGraph({ topic = '', onScrapeEntity }: { topic?: string, onScrapeEntity?: (entity: string) => void }) {
+  const { data: session } = useSession();
+
   const containerRef = useRef<HTMLDivElement>(null);
   const fgRef = useRef<any>(null);
   
@@ -351,7 +354,7 @@ export default function KnowledgeGraph() {
 
       {/* SIDE PANEL (ENTITY DETAILS) */}
       {focusEntity && (
-        <div style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', display: 'flex', flexDirection: 'column', height: '100%', maxHeight: 600 }}>
+        <div style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', display: 'flex', flexDirection: 'column', height: '100%' }}>
           {loadingDetails ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, color: 'var(--text-muted)' }}>
               <RefreshCw size={24} className="animate-spin" style={{ animation: 'spin 1s linear infinite' }} />
@@ -428,7 +431,27 @@ export default function KnowledgeGraph() {
                 </h3>
                 
                 {entityDetails.news?.length === 0 ? (
-                  <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No recent news found for this entity.</p>
+                  <div style={{ textAlign: 'center', padding: '20px 0' }}>
+                    <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 16 }}>No recent news found in the local database.</p>
+                    <button 
+                      onClick={(e) => {
+                        if (!session) {
+                          alert('Please sign in to fetch intel.');
+                          return;
+                        }
+                        const btn = e.currentTarget;
+                        btn.disabled = true;
+                        btn.innerText = 'Initializing...';
+                        btn.style.opacity = '0.7';
+                        if (onScrapeEntity) {
+                          onScrapeEntity(entityDetails.entity);
+                        }
+                      }}
+                      style={{ background: 'var(--blue)', color: 'white', padding: '8px 16px', borderRadius: 8, fontSize: 12, fontWeight: 600, border: 'none', cursor: 'pointer', transition: 'all 0.2s' }}
+                    >
+                      Fetch Intel for {entityDetails.entity}
+                    </button>
+                  </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     {entityDetails.news?.map((art: any) => (

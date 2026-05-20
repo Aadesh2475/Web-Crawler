@@ -262,6 +262,15 @@ export const api = {
       body: JSON.stringify(topics ? { topics } : {}),
     }),
 
+  pipelineTargetedRun: (topic: string, userEmail: string) =>
+    apiFetch<{ message: string; topic: string; job_id?: string }>('/pipeline/targeted-run', {
+      method: 'POST',
+      body: JSON.stringify({ topic, user_email: userEmail }),
+    }),
+
+  pipelineHistory: (userEmail: string) =>
+    apiFetch<{ history: any[] }>(`/pipeline/history?user_email=${encodeURIComponent(userEmail)}`),
+
   pipelineEmbed: () =>
     apiFetch<{ newly_embedded: number }>('/pipeline/embed', {
       method: 'POST',

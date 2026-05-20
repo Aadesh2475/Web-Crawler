@@ -334,6 +334,152 @@ class PipelineOrchestrator:
             "saved":      saved,
         }
 
+    def run_targeted_ingestion(self, topic: str, user_email: str, limit: int = 15) -> Dict[str, Any]:
+        """
+        Execute a rate-limited ingestion pipeline for a single topic manually triggered by a user.
+        """
+        run_id     = str(uuid.uuid4())[:8]
+        started_at = datetime.utcnow()
+
+        logger.info(f"══ Targeted run [{run_id}] started for '{topic}' by {user_email} ══")
+        self._emit("targeted_status", {"job_id": run_id, "message": f"Targeted pipeline initialized for '{topic}'", "status": "started"})
+
+        totals = {
+            "run_id":              run_id,
+            "user_email":          user_email,
+            "run_type":            "manual",
+            "articles_fetched":    0,
+            "articles_cleaned":    0,
+            "articles_filtered":   0,
+            "articles_summarized": 0,
+            "articles_saved":      0,
+            "articles_embedded":   0,
+            "status":              "running",
+        }
+
+        try:
+            self._emit("targeted_status", {"job_id": run_id, "message": f"Mining sources for {topic}..."})
+            
+            # 1. Crawl
+            from crawler.extended_crawlers import HackerNewsCrawler, ArxivCrawler, FinanceCrawler, NYTimesCrawler, GNewsCrawler, PolygonCrawler
+            from crawler.news_crawler import NewsCrawler
+            from crawler.reddit_crawler import RedditCrawler
+            from crawler.wiki_crawler import WikiCrawler
+            from crawler.social_crawler import SocialCrawler
+
+            targeted_crawlers = [
+                NewsCrawler(self.config),
+                WikiCrawler(self.config),
+                RedditCrawler(self.config),
+                HackerNewsCrawler(self.config),
+                ArxivCrawler(self.config),
+                FinanceCrawler(self.config),
+                NYTimesCrawler(self.config),
+                GNewsCrawler(self.config),
+                PolygonCrawler(self.config),
+                SocialCrawler(self.config),
+            ]
+            
+            raw: List[Dict[str, Any]] = []
+            for crawler in targeted_crawlers:
+                try:
+                    results = crawler.fetch(topic)
+                    if results:
+                        raw.extend(results)
+                        for r in results[:2]:
+                            self._emit("targeted_mining", {
+                                "job_id": run_id,
+                                "title": r.get("title"),
+                                "source": type(crawler).__name__,
+                                "url": r.get("url")
+                            })
+                    if len(raw) >= limit * 2: # Get a bit more than limit to allow filtering
+                        break
+                except Exception as exc:
+                    logger.warning(f"[{type(crawler).__name__}] failed for '{topic}': {exc}")
+            
+            # Apply strict limit
+            raw = raw[:limit]
+            fetched = len(raw)
+            totals["articles_fetched"] = fetched
+            
+            if not raw:
+                self._emit("targeted_status", {"job_id": run_id, "message": "No intelligence found.", "status": "success"})
+                totals["status"] = "success"
+                return totals
+                
+            # 2. Clean
+            self._emit("targeted_status", {"job_id": run_id, "message": f"Cleaning {fetched} articles...", "hits": fetched})
+            cleaned_articles = self.cleaner.clean_batch(raw)
+            totals["articles_cleaned"] = len(cleaned_articles)
+
+            # 3. Filter
+            self._emit("targeted_status", {"job_id": run_id, "message": f"Filtering and scoring relevance...", "hits": fetched, "analyzed": len(cleaned_articles)})
+            scored   = self.content_filter.filter(cleaned_articles, topic)
+            relevant = [a for a in scored if a.get("is_relevant", True)]
+            
+            # 4. Deduplicate
+            relevant = self.deduplicator.deduplicate(relevant)
+            totals["articles_filtered"] = len(relevant)
+
+            # 5. Summarise
+            if relevant:
+                self._emit("targeted_status", {"job_id": run_id, "message": f"Generating AI summaries...", "hits": fetched, "analyzed": len(cleaned_articles), "fetched": len(relevant)})
+                try:
+                    self.summarizer.summarize_batch(relevant)
+                except Exception:
+                    for a in relevant:
+                        if not a.get("summary"):
+                            a["summary"] = (a.get("cleaned_content") or "")[:200] + "..."
+            totals["articles_summarized"] = sum(1 for a in relevant if a.get("summary"))
+
+            # 6. ML & Social Enrichment
+            self.keyword_ext.extract_batch(relevant)
+            self.sentiment.score_batch(relevant)
+            for art in relevant:
+                if art.get("source") in ("x", "reddit", "instagram", "facebook") or art.get("metadata", {}).get("is_social"):
+                    scores = self.social_analyzer.analyze(art)
+                    art.update({"truth_score": scores["truth"], "importance_score": scores["importance"], "attention_score": scores["attention"]})
+                else:
+                    art.update({"truth_score": 0.9, "importance_score": art.get("relevance_score", 0.7), "attention_score": 0.5})
+
+            # 7. Save
+            self._emit("targeted_status", {"job_id": run_id, "message": f"Saving intelligence units to database...", "hits": fetched, "analyzed": len(cleaned_articles), "fetched": len(relevant)})
+            saved = self.db.save_articles(relevant)
+            totals["articles_saved"] = saved
+            
+            if saved > 0:
+                redis_client.clear_cache()
+                
+            self._emit("targeted_status", {
+                "job_id": run_id, 
+                "message": f"Targeted run complete. Saved {saved} units.", 
+                "status": "success",
+                "hits": fetched, 
+                "analyzed": len(cleaned_articles), 
+                "fetched": len(relevant),
+                "stored": saved,
+                "final": True
+            })
+            totals["status"] = "success"
+
+        except Exception as exc:
+            logger.error(f"[{run_id}] Targeted pipeline error: {exc}", exc_info=True)
+            totals["status"] = "failed"
+            totals["error_message"]  = str(exc)
+            self._emit("targeted_status", {"job_id": run_id, "message": f"Error: {exc}", "status": "failed"})
+
+        finally:
+            duration = (datetime.utcnow() - started_at).total_seconds()
+            totals["duration_seconds"] = round(duration, 2)
+            totals["started_at"]     = started_at
+            totals["completed_at"]   = datetime.utcnow()
+            
+            self.db.log_pipeline_run(totals)
+            logger.info(f"══ Targeted run [{run_id}] {totals['status'].upper()} | fetched={totals['articles_fetched']} saved={totals['articles_saved']} ══")
+
+        return totals
+
     # ── Embedding update ──────────────────────────────────────
 
     def run_embedding_update(self) -> int:

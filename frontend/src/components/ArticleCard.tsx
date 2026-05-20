@@ -77,7 +77,7 @@ export default function ArticleCard({ article }: Props) {
     }}>
       {/* Banner Image */}
       {imageUrl && (
-         <div style={{ width: 'calc(100% + 40px)', margin: '-16px -20px 16px -20px', height: 160, background: 'var(--bg-tertiary)', borderBottom: '1px solid var(--border)', position: 'relative' }}>
+         <div key={imageUrl} style={{ width: 'calc(100% + 40px)', margin: '-16px -20px 16px -20px', height: 160, background: 'var(--bg-tertiary)', borderBottom: '1px solid var(--border)', position: 'relative' }}>
              <img 
                 src={imageUrl} 
                 alt={article.title} 

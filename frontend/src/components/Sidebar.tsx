@@ -24,10 +24,11 @@ import {
   Network,
   MessageSquare,
   FileText,
+  Target,
 } from 'lucide-react';
 import { resolveVariant } from './CategoryBadge';
 
-type View = 'feed' | 'pipeline' | 'analytics' | 'telemetry' | 'graph' | 'summy' | 'dossier';
+type View = 'feed' | 'pipeline' | 'analytics' | 'telemetry' | 'graph' | 'summy' | 'dossier' | 'scraping';
 
 interface Props {
   topics: string[];
@@ -138,6 +139,18 @@ export default function Sidebar({ topics, activeTopic, stats, onSelect, view, on
       {/* ── Views ── */}
       <div className="sidebar-section">
         <p className="sidebar-label">Tools</p>
+        <button
+          id="nav-scraping"
+          className={`sidebar-item ${view === 'scraping' ? 'active' : ''}`}
+          onClick={() => onViewChange('scraping')}
+        >
+          <Target
+            size={14}
+            style={{ flexShrink: 0, color: view === 'scraping' ? 'var(--text-primary)' : 'var(--text-disabled)' }}
+          />
+          Scraping Engine
+          <ChevronRight size={12} style={{ marginLeft: 'auto', color: 'var(--text-disabled)' }} />
+        </button>
         <button
           id="nav-pipeline"
           className={`sidebar-item ${view === 'pipeline' ? 'active' : ''}`}

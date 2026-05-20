@@ -112,6 +112,11 @@ class PipelineRun(Base):
     started_at          = Column(DateTime, default=datetime.utcnow)
     completed_at        = Column(DateTime)
     duration_seconds    = Column(Float)
+    
+    # ── Manual Run Tracking ────────────────────────────────────
+    user_email          = Column(String(255), nullable=True)
+    run_type            = Column(String(20), default="scheduled") # scheduled | manual
+
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────

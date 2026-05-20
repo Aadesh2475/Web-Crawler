@@ -197,9 +197,9 @@ export default function ArticleFeed({ topic, topics }: Props) {
   const handleLoadMore = () => {
     if (loading) return;
     setShowLoadMore(false); // Hide button immediately while loading
-    const currentCount = articles.length;
-    setOffset(currentCount);
-    load(topic, currentCount, sortBy, true);
+    const nextOffset = offset === 0 ? 72 : offset + 24;
+    setOffset(nextOffset);
+    load(topic, nextOffset, sortBy, true);
   };
 
   const getPageTitle = () => {
