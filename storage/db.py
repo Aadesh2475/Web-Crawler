@@ -116,6 +116,8 @@ class PipelineRun(Base):
     # ── Manual Run Tracking ────────────────────────────────────
     user_email          = Column(String(255), nullable=True)
     run_type            = Column(String(20), default="scheduled") # scheduled | manual
+    topic               = Column(String(255), nullable=True)
+    context             = Column(String(255), nullable=True)
 
 
 
@@ -387,6 +389,9 @@ class DatabaseManager:
                     Article.created_at.desc(),
                     Article.id.desc()
                 )
+            
+            # EXECUTE and return the query
+            return query.limit(limit).offset(offset).all()
 
     def get_recent_relevant_articles(
         self, limit: int = 1000, sources: Optional[List[str]] = None, topics: Optional[List[str]] = None

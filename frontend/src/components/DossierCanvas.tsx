@@ -140,13 +140,34 @@ export default function DossierCanvas() {
   };
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: 24, height: 'calc(100vh - 100px)', padding: 12 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24, height: 'calc(100vh - 100px)' }}>
+
+      {/* ── Page Header ── */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14, paddingBottom: 20, borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
+        <div style={{
+          width: 38, height: 38, borderRadius: 10,
+          background: 'var(--accent-dim)', border: '1px solid var(--accent-border)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+        }}>
+          <Database size={18} color="var(--accent)" strokeWidth={2} />
+        </div>
+        <div>
+          <h1 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.03em' }}>
+            Dossier Canvas
+          </h1>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '2px 0 0', letterSpacing: '-0.01em' }}>
+            Upload private documents and interrogate them with AI-powered RAG synthesis
+          </p>
+        </div>
+      </div>
+
+      {/* ── Main Split ── */}
+      <div style={{ display: 'grid', gridTemplateColumns: '300px 1fr', gap: 20, flex: 1, minHeight: 0 }}>
       {/* ── Left Sidebar: Indexer & Documents ── */}
       <div style={{
-        background: 'rgba(255, 255, 255, 0.03)',
-        backdropFilter: 'blur(10px)',
+        background: 'var(--bg-secondary)',
         border: '1px solid var(--border)',
-        borderRadius: 16,
+        borderRadius: 'var(--radius-lg)',
         padding: 20,
         display: 'flex',
         flexDirection: 'column',
@@ -154,12 +175,11 @@ export default function DossierCanvas() {
         overflowY: 'auto'
       }}>
         <div>
-          <h2 style={{ fontSize: 16, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 4px 0', color: 'var(--text-primary)' }}>
-            <Database size={16} style={{ color: '#6366f1' }} />
-            Private Dossier RAG
-          </h2>
-          <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
-            Upload raw documents into secure local PostgreSQL storage. Automatic sliding-window chunking and SentenceTransformer vector indexing.
+          <p style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', margin: 0, textTransform: 'uppercase', letterSpacing: '0.07em', fontFamily: 'Geist Mono, monospace' }}>
+            Document Indexer
+          </p>
+          <p style={{ fontSize: 11, color: 'var(--text-disabled)', margin: '5px 0 0', lineHeight: 1.6 }}>
+            Upload raw documents into PostgreSQL. Automatic sliding-window chunking + SentenceTransformer vector indexing.
           </p>
         </div>
 
@@ -170,12 +190,12 @@ export default function DossierCanvas() {
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            height: 120,
-            border: '2px dashed var(--border)',
-            borderRadius: 12,
+            height: 110,
+            border: '1px dashed var(--border-strong)',
+            borderRadius: 'var(--radius-lg)',
             cursor: uploading ? 'not-allowed' : 'pointer',
             transition: 'border-color 200ms, background 200ms',
-            background: 'rgba(255, 255, 255, 0.01)',
+            background: 'var(--bg-tertiary)',
           }}
           onDragOver={e => e.preventDefault()}
           onDrop={e => e.preventDefault()}
@@ -189,7 +209,7 @@ export default function DossierCanvas() {
             />
             {uploading ? (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
-                <Loader2 size={24} className="animate-spin" style={{ color: '#6366f1' }} />
+                <Loader2 size={24} className="animate-spin" style={{ color: 'var(--accent)' }} />
                 <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 500 }}>Vector Indexing...</span>
               </div>
             ) : (
@@ -249,19 +269,20 @@ export default function DossierCanvas() {
               <span style={{ fontSize: 11 }}>No custom documents indexed yet.</span>
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto', maxHeight: '320px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto', maxHeight: '320px' }}>
               {dossiers.map((doc, idx) => (
                 <div key={idx} style={{
-                  padding: 10,
-                  background: 'rgba(255, 255, 255, 0.02)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 8,
+                  padding: '10px 12px',
+                  background: 'var(--bg-tertiary)',
+                  border: '1px solid var(--border-light)',
+                  borderRadius: 'var(--radius)',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 4
+                  gap: 4,
+                  transition: 'border-color var(--t), background var(--t)',
                 }}>
                   <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                    <FileText size={14} style={{ color: '#6366f1', marginTop: 2, flexShrink: 0 }} />
+                    <FileText size={14} style={{ color: 'var(--accent)', marginTop: 2, flexShrink: 0 }} />
                     <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)', wordBreak: 'break-all', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                       {doc.filename}
                     </span>
@@ -271,7 +292,7 @@ export default function DossierCanvas() {
                       <Clock size={10} />
                       {doc.uploaded_at ? new Date(doc.uploaded_at).toLocaleDateString() : 'N/A'}
                     </span>
-                    <span style={{ background: '#6366f11c', color: '#818cf8', border: '1px solid #6366f130', padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>
+                    <span style={{ background: 'var(--accent-dim)', color: 'var(--accent)', border: '1px solid var(--accent-border)', padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>
                       {doc.chunks} Chunks
                     </span>
                   </div>
@@ -284,32 +305,30 @@ export default function DossierCanvas() {
 
       {/* ── Right Content: Intelligence Analysis Canvas ── */}
       <div style={{
-        background: 'rgba(255, 255, 255, 0.02)',
-        backdropFilter: 'blur(8px)',
+        background: 'var(--bg-secondary)',
         border: '1px solid var(--border)',
-        borderRadius: 16,
+        borderRadius: 'var(--radius-lg)',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden'
       }}>
         {/* Canvas Header */}
         <div style={{
-          padding: '16px 24px',
+          padding: '14px 20px',
           borderBottom: '1px solid var(--border)',
-          background: 'linear-gradient(to right, rgba(99, 102, 241, 0.04), transparent)',
+          background: 'var(--bg-tertiary)',
           display: 'flex',
           justifyContent: 'space-between',
-          alignItems: 'center'
+          alignItems: 'center',
+          flexShrink: 0,
         }}>
-          <div>
-            <h1 style={{ fontSize: 16, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8, margin: 0, background: 'linear-gradient(135deg, var(--text-primary), #818cf8)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
-              <Sparkles size={16} style={{ color: '#818cf8' }} />
-              Executive Intelligence Analysis Canvas
-            </h1>
-            <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
-              Interact directly with your private documents. Queries are synthesized through Google Gemini-2.0.
-            </p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Sparkles size={14} style={{ color: 'var(--accent)' }} />
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>Executive Intelligence Analysis Canvas</span>
           </div>
+          <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
+            Synthesized via Google Gemini-2.0
+          </p>
         </div>
 
         {/* Chat / Canvas Output Area */}
@@ -334,10 +353,10 @@ export default function DossierCanvas() {
               gap: 24
             }}>
               <div style={{
-                width: 60, height: 60, borderRadius: '50%', background: 'rgba(99, 102, 241, 0.07)',
-                display: 'flex', alignItems: 'center', justifyItems: 'center', border: '1px solid rgba(99, 102, 241, 0.2)'
+                width: 60, height: 60, borderRadius: '50%', background: 'var(--accent-dim)',
+                display: 'flex', alignItems: 'center', justifyItems: 'center', border: '1px solid var(--accent-border)'
               }}>
-                <Sparkles size={24} style={{ color: '#6366f1', margin: 'auto' }} />
+                <Sparkles size={24} style={{ color: 'var(--accent)', margin: 'auto' }} />
               </div>
               <div>
                 <h3 style={{ fontSize: 15, fontWeight: 700, margin: '0 0 6px 0', color: 'var(--text-primary)' }}>
@@ -349,7 +368,7 @@ export default function DossierCanvas() {
               </div>
 
               {/* Suggestions */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 12, width: '100%' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 8, width: '100%' }}>
                 {suggestions.map((s, idx) => (
                   <button
                     key={idx}
@@ -357,21 +376,22 @@ export default function DossierCanvas() {
                     disabled={querying}
                     style={{
                       padding: '12px 16px',
-                      background: 'rgba(255, 255, 255, 0.02)',
+                      background: 'var(--bg-tertiary)',
                       border: '1px solid var(--border)',
-                      borderRadius: 10,
-                      cursor: 'pointer',
+                      borderRadius: 'var(--radius)',
+                      cursor: querying ? 'not-allowed' : 'pointer',
                       textAlign: 'left',
-                      transition: 'border-color 200ms, transform 150ms',
+                      transition: 'border-color 180ms var(--ease-out), transform 150ms var(--ease-out), background 180ms',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: 4
+                      gap: 4,
+                      fontFamily: 'inherit',
                     }}
-                    onMouseEnter={e => { e.currentTarget.style.borderColor = '#6366f1'; e.currentTarget.style.transform = 'translateY(-1px)'; }}
-                    onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.transform = 'none'; }}
+                    onMouseEnter={e => { if (!querying) { e.currentTarget.style.borderColor = 'var(--accent-border)'; e.currentTarget.style.background = 'var(--bg-elevated)'; e.currentTarget.style.transform = 'translateY(-1px)'; } }}
+                    onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.background = 'var(--bg-tertiary)'; e.currentTarget.style.transform = 'none'; }}
                   >
-                    <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>{s.label}</span>
-                    <span style={{ fontSize: 10, color: 'var(--text-disabled)' }}>{s.prompt}</span>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.01em' }}>{s.label}</span>
+                    <span style={{ fontSize: 10.5, color: 'var(--text-disabled)', lineHeight: 1.5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{s.prompt}</span>
                   </button>
                 ))}
               </div>
@@ -402,13 +422,13 @@ export default function DossierCanvas() {
 
                   {/* Bubble */}
                   <div style={{
-                    padding: msg.type === 'user' ? '12px 16px' : '16px 20px',
-                    borderRadius: 12,
-                    background: msg.type === 'user' ? '#6366f1' : 'rgba(255, 255, 255, 0.03)',
-                    border: msg.type === 'user' ? 'none' : '1px solid var(--border)',
+                    padding: msg.type === 'user' ? '11px 15px' : '15px 18px',
+                    borderRadius: 'var(--radius-lg)',
+                    background: msg.type === 'user' ? 'var(--accent)' : 'var(--bg-tertiary)',
+                    border: msg.type === 'user' ? '1px solid var(--accent)' : '1px solid var(--border)',
                     color: msg.type === 'user' ? '#ffffff' : 'var(--text-primary)',
                     fontSize: 13,
-                    lineHeight: 1.6,
+                    lineHeight: 1.65,
                     whiteSpace: 'pre-wrap'
                   }}>
                     {msg.text}
@@ -450,10 +470,10 @@ export default function DossierCanvas() {
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                         {msg.sources.map((s, sIdx) => (
                           <div key={sIdx} style={{
-                            padding: '4px 8px', background: 'rgba(255, 255, 255, 0.02)', border: '1px solid var(--border)',
+                            padding: '4px 8px', background: 'var(--bg-elevated)', border: '1px solid var(--border-light)',
                             borderRadius: 6, fontSize: 10, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6
                           }}>
-                            <span style={{ fontWeight: 700, color: '#818cf8' }}>[{sIdx + 1}]</span>
+                            <span style={{ fontWeight: 700, color: 'var(--accent)' }}>[{sIdx + 1}]</span>
                             <span style={{ maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.source}</span>
                             <span style={{ opacity: 0.6 }}>· Sim: {(s.similarity * 100).toFixed(0)}%</span>
                           </div>
@@ -469,15 +489,15 @@ export default function DossierCanvas() {
                   display: 'flex',
                   alignItems: 'center',
                   gap: 8,
-                  padding: '12px 16px',
-                  background: 'rgba(255, 255, 255, 0.01)',
+                  padding: '11px 15px',
+                  background: 'var(--bg-tertiary)',
                   border: '1px solid var(--border)',
-                  borderRadius: 10,
+                  borderRadius: 'var(--radius)',
                   width: 'fit-content',
                   color: 'var(--text-muted)',
                   fontSize: 12
                 }}>
-                  <Loader2 size={14} className="animate-spin" style={{ color: '#818cf8' }} />
+                  <Loader2 size={14} className="animate-spin" style={{ color: 'var(--accent)' }} />
                   Synthesizing briefing report via Google Gemini...
                 </div>
               )}
@@ -487,30 +507,33 @@ export default function DossierCanvas() {
 
         {/* Input Bar */}
         <div style={{
-          padding: 20,
+          padding: '14px 18px',
           borderTop: '1px solid var(--border)',
-          background: 'rgba(0, 0, 0, 0.2)'
+          background: 'var(--bg-tertiary)',
+          flexShrink: 0,
         }}>
-          <form onSubmit={e => { e.preventDefault(); handleQuery(); }} style={{ display: 'flex', gap: 12 }}>
+          <form onSubmit={e => { e.preventDefault(); handleQuery(); }} style={{ display: 'flex', gap: 10 }}>
             <input
               type="text"
               value={question}
               onChange={e => setQuestion(e.target.value)}
-              placeholder="Ask anything about the uploaded dossier data..."
+              placeholder="Ask anything about the uploaded dossier data…"
               disabled={querying}
+              className="search-input"
               style={{
                 flex: 1,
-                padding: '12px 16px',
-                background: 'rgba(255, 255, 255, 0.03)',
+                padding: '11px 14px',
+                background: 'var(--bg-secondary)',
                 border: '1px solid var(--border)',
-                borderRadius: 10,
+                borderRadius: 'var(--radius)',
                 color: 'var(--text-primary)',
                 fontSize: 13,
                 outline: 'none',
-                transition: 'border-color 150ms'
+                transition: 'border-color 150ms, box-shadow 150ms',
+                fontFamily: 'inherit',
               }}
-              onFocus={e => e.target.style.borderColor = '#6366f1'}
-              onBlur={e => e.target.style.borderColor = 'var(--border)'}
+              onFocus={e => { e.target.style.borderColor = 'var(--accent)'; e.target.style.boxShadow = '0 0 0 3px var(--accent-dim)'; }}
+              onBlur={e => { e.target.style.borderColor = 'var(--border)'; e.target.style.boxShadow = 'none'; }}
             />
             <button
               type="submit"
@@ -518,7 +541,7 @@ export default function DossierCanvas() {
               style={{
                 padding: '0 18px',
                 borderRadius: 10,
-                background: querying || !question.trim() ? 'var(--bg-tertiary)' : '#6366f1',
+                background: querying || !question.trim() ? 'var(--bg-tertiary)' : 'var(--accent)',
                 color: querying || !question.trim() ? 'var(--text-disabled)' : '#ffffff',
                 border: 'none',
                 cursor: querying || !question.trim() ? 'not-allowed' : 'pointer',
@@ -527,13 +550,14 @@ export default function DossierCanvas() {
                 justifyContent: 'center',
                 transition: 'background 150ms'
               }}
-              onMouseEnter={e => { if (!querying && question.trim()) e.currentTarget.style.background = '#4f46e5'; }}
-              onMouseLeave={e => { if (!querying && question.trim()) e.currentTarget.style.background = '#6366f1'; }}
+              onMouseEnter={e => { if (!querying && question.trim()) e.currentTarget.style.background = 'var(--blue)'; }}
+              onMouseLeave={e => { if (!querying && question.trim()) e.currentTarget.style.background = 'var(--accent)'; }}
             >
               <Send size={16} />
             </button>
           </form>
         </div>
+      </div>
       </div>
     </div>
   );

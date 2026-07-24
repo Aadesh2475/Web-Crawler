@@ -1,6 +1,7 @@
 import os
 import redis
 import json
+from typing import Optional
 from datetime import datetime
 from utils.logger import get_logger
 
@@ -45,7 +46,10 @@ class RedisClient:
 
     def clear_events(self):
         if not self.client: return
-        self.client.delete("pipeline_events")
+        try:
+            self.client.delete("pipeline_events")
+        except Exception as e:
+            logger.error(f"Redis delete events failed: {e}")
 
     def clear_cache(self, prefix: str = "recent_feed_"):
         if not self.client: return
@@ -57,4 +61,24 @@ class RedisClient:
         except Exception as e:
             logger.error(f"Redis clear_cache failed: {e}")
 
+    def get(self, key: str) -> Optional[str]:
+        """Exception-safe GET operation."""
+        if not self.client: return None
+        try:
+            return self.client.get(key)
+        except Exception as e:
+            logger.error(f"Redis GET failed: {e}")
+            return None
+
+    def setex(self, key: str, ttl: int, value: str) -> bool:
+        """Exception-safe SETEX operation."""
+        if not self.client: return False
+        try:
+            self.client.setex(key, ttl, value)
+            return True
+        except Exception as e:
+            logger.error(f"Redis SETEX failed: {e}")
+            return False
+
 redis_client = RedisClient()
+

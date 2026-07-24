@@ -221,55 +221,68 @@ export default function ArticleFeed({ topic, topics }: Props) {
       {/* Feed Header with Filter Toggle */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, borderBottom: '1px solid var(--border)', paddingBottom: 16 }}>
         <div>
-           <h2 style={{ fontSize: 18, fontWeight: 700, color: 'var(--text-primary)' }}>
-             {getPageTitle()}
-           </h2>
-           <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>
-             {getPageSubtitle()}
-           </p>
+          <h2 style={{ fontSize: 17, fontWeight: 700, letterSpacing: '-0.03em', color: 'var(--text-primary)', margin: 0 }}>
+            {getPageTitle()}
+          </h2>
+          <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
+            {getPageSubtitle()}
+          </p>
         </div>
 
-        {!topic || topic === 'news' ? (
-           <div style={{ display: 'flex', background: 'var(--bg-secondary)', padding: 3, borderRadius: 10, border: '1px solid var(--border)' }}>
-             <button 
-                onClick={() => setSortBy('default')}
-                style={{ 
-                  padding: '6px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                  border: 'none', background: sortBy === 'default' ? 'var(--bg)' : 'transparent',
-                  color: sortBy === 'default' ? 'var(--text-primary)' : 'var(--text-muted)',
-                  boxShadow: sortBy === 'default' ? '0 2px 4px rgba(0,0,0,0.05)' : 'none',
-                  transition: 'all 200ms'
+        {(!topic || topic === 'news') && (
+          <div style={{
+            display: 'flex',
+            background: 'var(--bg-secondary)',
+            padding: 3,
+            borderRadius: 8,
+            border: '1px solid var(--border)',
+            gap: 2,
+          }}>
+            {(['default', 'latest'] as const).map(s => (
+              <button
+                key={s}
+                onClick={() => setSortBy(s)}
+                style={{
+                  padding: '5px 14px', borderRadius: 6,
+                  fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                  border: 'none', fontFamily: 'inherit',
+                  background: sortBy === s ? 'var(--bg-elevated)' : 'transparent',
+                  color: sortBy === s ? 'var(--text-primary)' : 'var(--text-muted)',
+                  boxShadow: sortBy === s ? 'var(--shadow-xs)' : 'none',
+                  transition: 'background 150ms, color 150ms',
                 }}
-             >
-               Default
-             </button>
-             <button 
-                onClick={() => setSortBy('latest')}
-                style={{ 
-                  padding: '6px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                  border: 'none', background: sortBy === 'latest' ? 'var(--bg)' : 'transparent',
-                  color: sortBy === 'latest' ? 'var(--text-primary)' : 'var(--text-muted)',
-                  boxShadow: sortBy === 'latest' ? '0 2px 4px rgba(0,0,0,0.05)' : 'none',
-                  transition: 'all 200ms'
-                }}
-             >
-               Latest
-             </button>
-           </div>
-        ) : null}
+              >
+                {s.charAt(0).toUpperCase() + s.slice(1)}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
-      {/* Error */}
+      {/* Error banner */}
       {error && (
         <div style={{
-          padding: '12px 16px',
+          padding: '14px 18px',
           background: 'var(--red-bg)',
-          border: '1px solid #fca5a5',
+          border: '1px solid rgba(248,113,113,0.25)',
+          borderLeft: '3px solid var(--red)',
           borderRadius: 'var(--radius)',
           fontSize: 13,
-          color: 'var(--red)',
-          marginBottom: 12,
+          color: 'var(--text-secondary)',
+          marginBottom: 20,
+          display: 'flex',
+          alignItems: 'flex-start',
+          gap: 12,
+          animation: 'slideDown 200ms var(--ease-out)',
         }}>
-          {error}
+          <span style={{ color: 'var(--red)', fontSize: 16, flexShrink: 0, marginTop: 1 }}>⚠</span>
+          <div>
+            <p style={{ fontWeight: 600, color: 'var(--red)', margin: '0 0 3px', fontSize: 12.5 }}>
+              Failed to load articles
+            </p>
+            <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12, fontFamily: 'Geist Mono, monospace' }}>
+              {error}
+            </p>
+          </div>
         </div>
       )}
 
@@ -334,53 +347,39 @@ export default function ArticleFeed({ topic, topics }: Props) {
         </>
       )}
 
-      {/* Back to Top Floating Arrow Button */}
+      {/* Back to Top */}
       {showBackToTop && (
         <button
           onClick={scrollToTop}
           aria-label="Scroll back to top"
           style={{
-            position: 'fixed',
-            bottom: 28,
-            right: 28,
-            width: 46,
-            height: 46,
+            position: 'fixed', bottom: 28, right: 28,
+            width: 42, height: 42,
             borderRadius: '50%',
-            background: 'var(--text-primary, #000000)',
-            color: 'var(--bg, #ffffff)',
-            border: '1px solid var(--border)',
-            boxShadow: '0 4px 16px rgba(0,0,0,0.15)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-            zIndex: 1000,
-            transition: 'all 250ms cubic-bezier(0.4, 0, 0.2, 1)',
+            background: 'var(--bg-elevated)',
+            color: 'var(--text-primary)',
+            border: '1px solid var(--border-strong)',
+            boxShadow: 'var(--shadow)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            cursor: 'pointer', zIndex: 1000,
+            transition: 'transform 200ms var(--ease-out), box-shadow 200ms var(--ease-out)',
+            animation: 'fadeInUp 200ms var(--ease-out)',
           }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.transform = 'translateY(-4px) scale(1.08)';
-            e.currentTarget.style.boxShadow = '0 6px 20px rgba(0,0,0,0.22)';
-            e.currentTarget.style.filter = 'brightness(1.1)';
+          onMouseEnter={e => {
+            e.currentTarget.style.transform = 'translateY(-3px) scale(1.08)';
+            e.currentTarget.style.boxShadow = 'var(--shadow-lg)';
           }}
-          onMouseLeave={(e) => {
+          onMouseLeave={e => {
             e.currentTarget.style.transform = 'none';
-            e.currentTarget.style.boxShadow = '0 4px 16px rgba(0,0,0,0.15)';
-            e.currentTarget.style.filter = 'none';
+            e.currentTarget.style.boxShadow = 'var(--shadow)';
           }}
+          onMouseDown={e => { e.currentTarget.style.transform = 'scale(0.97)'; }}
+          onMouseUp={e => { e.currentTarget.style.transform = 'translateY(-3px) scale(1.08)'; }}
         >
-          <svg 
-            xmlns="http://www.w3.org/2000/svg" 
-            width="20" 
-            height="20" 
-            viewBox="0 0 24 24" 
-            fill="none" 
-            stroke="currentColor" 
-            strokeWidth="3" 
-            strokeLinecap="round" 
-            strokeLinejoin="round"
-          >
-            <line x1="12" y1="19" x2="12" y2="5"></line>
-            <polyline points="5 12 12 5 19 12"></polyline>
+          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"
+            fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="12" y1="19" x2="12" y2="5" />
+            <polyline points="5 12 12 5 19 12" />
           </svg>
         </button>
       )}

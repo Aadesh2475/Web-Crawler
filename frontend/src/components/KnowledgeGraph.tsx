@@ -128,7 +128,7 @@ export default function KnowledgeGraph({ topic = '', onScrapeEntity }: { topic?:
         {/* Header */}
         <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ width: 36, height: 36, borderRadius: 10, background: '#0f172a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div style={{ width: 36, height: 36, borderRadius: 10, background: 'var(--bg-secondary)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <Network size={18} color="white" />
             </div>
             <div>
@@ -236,7 +236,7 @@ export default function KnowledgeGraph({ topic = '', onScrapeEntity }: { topic?:
         </div>
 
         {/* Graph Canvas */}
-        <div className="graph-container" style={{ position: 'relative', width: '100%', height: 'calc(100vh - 220px)', minHeight: 400, background: 'var(--bg-secondary, #f8fafc)', borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)' }}>
+        <div className="graph-container" style={{ position: 'relative', width: '100%', height: 'calc(100vh - 220px)', minHeight: 400, background: 'var(--bg-secondary, #111114)', borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)' }}>
           <div ref={containerRef} style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             {loading ? (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, color: 'var(--text-muted)' }}>
@@ -290,9 +290,7 @@ export default function KnowledgeGraph({ topic = '', onScrapeEntity }: { topic?:
                   }
 
                   if (globalScale > 0.6 || node.is_focus) {
-                    const isDark = typeof document !== 'undefined' && 
-                                   (document.documentElement.classList.contains('dark') || 
-                                    document.body.classList.contains('dark'));
+                    const isDark = true;
                     ctx.font = `${node.is_focus ? 'bold ' : ''}${fontSize}px Inter, sans-serif`;
                     ctx.fillStyle = node.is_focus ? (isDark ? '#ffffff' : '#000000') : (isDark ? '#e2e8f0' : '#111827');
                     ctx.textAlign = 'center';
@@ -427,7 +425,7 @@ export default function KnowledgeGraph({ topic = '', onScrapeEntity }: { topic?:
               {/* News Feed */}
               <div style={{ padding: '16px 20px', flex: 1, overflowY: 'auto' }}>
                 <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Activity size={14} color="#475569" /> Real-time Intel (Last 7 Days)
+                  <Activity size={14} color="var(--purple)" /> Real-time Intel (Last 7 Days)
                 </h3>
                 
                 {entityDetails.news?.length === 0 ? (
@@ -468,7 +466,7 @@ export default function KnowledgeGraph({ topic = '', onScrapeEntity }: { topic?:
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{art.source}</span>
                           {art.url && (
-                            <a href={art.url} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#475569', textDecoration: 'none', fontWeight: 500 }}>
+                            <a href={art.url} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--blue)', textDecoration: 'none', fontWeight: 500 }}>
                               Visit Source <ExternalLink size={10} />
                             </a>
                           )}

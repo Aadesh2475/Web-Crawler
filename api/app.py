@@ -759,31 +759,46 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
         Return recent articles across ALL topics.
         Supports 7-day limit and 'Latest' vs 'Default' ranking.
         """
-        limit   = max(1, min(int(request.args.get("limit", 50)), 100))
-        offset  = max(0, int(request.args.get("offset", 0)))
-        days    = max(1, min(int(request.args.get("days", 7)), 30))
-        sort_by = request.args.get("sort", "default").lower()
-        topic_list = request.args.getlist("topics") or None
-        fields     = request.args.get("fields", "").split(",") if request.args.get("fields") else None
+        try:
+            try:
+                limit   = max(1, min(int(request.args.get("limit", 50)), 100))
+                offset  = max(0, int(request.args.get("offset", 0)))
+                days    = max(1, min(int(request.args.get("days", 7)), 30))
+            except (ValueError, TypeError):
+                limit, offset, days = 50, 0, 7
+                
+            sort_by = request.args.get("sort", "default").lower()
+            topic_list = request.args.getlist("topics") or None
+            fields     = request.args.get("fields", "").split(",") if request.args.get("fields") else None
 
-        # Try cache if no offset
-        cache_key = f"recent_feed_{sort_by}_{limit}_{days}_{topic_list}_{fields}"
-        if offset == 0 and redis_client.client:
-            cached = redis_client.client.get(cache_key)
-            if cached:
-                return _ok(json.loads(cached))
+            # Try cache if no offset
+            cache_key = f"recent_feed_{sort_by}_{limit}_{days}_{topic_list}_{fields}"
+            if offset == 0:
+                cached = redis_client.get(cache_key)
+                if cached:
+                    try:
+                        return _ok(json.loads(cached))
+                    except Exception as e:
+                        logger.error(f"Failed to parse cached JSON: {e}")
 
-        rows = _db.get_recent_feed(limit=limit, days=days, sort_by=sort_by, topics=topic_list, offset=offset)
-        articles = [a.to_dict(fields=fields) for a in rows]
-        result = {"count": len(articles), "articles": articles}
+            rows = _db.get_recent_feed(limit=limit, days=days, sort_by=sort_by, topics=topic_list, offset=offset)
+            articles = [a.to_dict(fields=fields) for a in rows]
+            result = {"count": len(articles), "articles": articles}
 
-        # Cache results for 300 seconds (5 minutes) if no offset
-        # Provides sub-millisecond retrieval speeds on repeat requests,
-        # with automatic cache clearing when new articles are mined.
-        if offset == 0 and redis_client.client:
-            redis_client.client.setex(cache_key, 300, json.dumps(result))
+            # Cache results for 300 seconds (5 minutes) if no offset
+            if offset == 0:
+                try:
+                    redis_client.setex(cache_key, 300, json.dumps(result))
+                except Exception as cache_err:
+                    logger.warning(f"Cache write failed (non-fatal): {cache_err}")
 
-        return _ok(result)
+            return _ok(result)
+
+        except Exception as exc:
+            import traceback
+            tb = traceback.format_exc()
+            logger.error(f"/articles/recent crashed: {type(exc).__name__}: {exc}\n{tb}")
+            return _err(f"Articles query failed: {type(exc).__name__}: {str(exc)}", 500)
 
     @app.route("/topics/stats", methods=["GET"])
     @_need_db
@@ -803,16 +818,14 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
     @_need_db
     def articles():
         """
-        Return the most-recent articles for a topic.
+        Return the most-recent articles for a topic or all topics if none specified.
 
         Query params:
-            topic  (required)
+            topic  (optional, if not provided returns recent articles from all topics)
             limit  (optional, 1–100, default 20)
         """
         topic = request.args.get("topic", "").strip()
-        if not topic:
-            return _err("'topic' query parameter is required.", 400)
-
+        
         try:
             limit  = max(1, min(int(request.args.get("limit", 20)), 100))
             offset = max(0, int(request.args.get("offset", 0)))
@@ -822,6 +835,15 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
             offset = 0
             fields = None
 
+        # If topic not provided, get recent articles from all topics
+        if not topic:
+            rows = _db.get_recent_feed(limit=limit, offset=offset) or []
+            return _ok({
+                "topic":    "all",
+                "count":    len(rows),
+                "articles": [a.to_dict(fields=fields) for a in rows],
+            })
+        
         rows = _db.get_articles_by_topic(topic, limit=limit, offset=offset)
         return _ok({
             "topic":    topic,
@@ -1171,6 +1193,7 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
         """
         body   = request.get_json(silent=True) or {}
         topic  = body.get("topic")
+        context_str = body.get("context", "")
         user_email = body.get("user_email")
         
         if not topic or not user_email:
@@ -1178,7 +1201,7 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
             
         def background_task():
             try:
-                _orchestrator.run_targeted_ingestion(topic=topic, user_email=user_email, limit=15)
+                _orchestrator.run_targeted_ingestion(topic=topic, context=context_str, user_email=user_email, limit=30)
             except Exception as e:
                 logger.error(f"Targeted pipeline task failed: {e}")
 
@@ -1215,6 +1238,8 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
                     "status": run.status,
                     "articles_fetched": run.articles_fetched,
                     "articles_saved": run.articles_saved,
+                    "topic": run.topic,
+                    "context": run.context,
                     "duration_seconds": run.duration_seconds,
                     "started_at": run.started_at.isoformat() if run.started_at else None,
                     "completed_at": run.completed_at.isoformat() if run.completed_at else None,

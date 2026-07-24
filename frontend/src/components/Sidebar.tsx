@@ -25,6 +25,8 @@ import {
   MessageSquare,
   FileText,
   Target,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { resolveVariant } from './CategoryBadge';
 
@@ -67,46 +69,41 @@ function topicIcon(topic: string): React.ElementType {
   return Circle;
 }
 
-const COLOR_MAP: Record<string, string> = {
-  blue:   '#2563eb',
-  green:  '#16a34a',
-  purple: '#7c3aed',
-  orange: '#ea580c',
-  red:    '#dc2626',
-  slate:  '#475569',
+const ACCENT_COLORS: Record<string, string> = {
+  blue:   'var(--accent)',
+  green:  'var(--green)',
+  purple: 'var(--purple)',
+  orange: 'var(--orange)',
+  red:    'var(--red)',
+  slate:  'var(--slate)',
 };
 
 export default function Sidebar({ topics, activeTopic, stats, onSelect, view, onViewChange, aiOpen }: Props) {
   return (
     <nav className="sidebar" aria-label="Navigation">
-      {/* ── Feed navigation ── */}
+
+      {/* ── Feed ── */}
       <div className="sidebar-section">
         <p className="sidebar-label">Feed</p>
 
-        <button
-          className={`sidebar-item ${view === 'feed' && activeTopic === null ? 'active' : ''}`}
+        <SidebarBtn
+          isActive={view === 'feed' && activeTopic === null}
           onClick={() => { onSelect(null); onViewChange('feed'); }}
-        >
-          <Home size={14} style={{ flexShrink: 0, color: view === 'feed' && activeTopic === null ? 'var(--text-primary)' : 'var(--text-disabled)' }} />
-          Home
-        </button>
-
-
-        <button
-          className={`sidebar-item ${view === 'feed' && activeTopic === 'popular' ? 'active' : ''}`}
+          icon={<Home size={14} strokeWidth={2} />}
+          label="Home"
+        />
+        <SidebarBtn
+          isActive={view === 'feed' && activeTopic === 'popular'}
           onClick={() => { onSelect('popular'); onViewChange('feed'); }}
-        >
-          <Flame size={14} style={{ flexShrink: 0, color: view === 'feed' && activeTopic === 'popular' ? 'var(--text-primary)' : 'var(--text-disabled)' }} />
-          Popular
-        </button>
-
-        <button
-          className={`sidebar-item ${view === 'feed' && activeTopic === 'posts' ? 'active' : ''}`}
+          icon={<Flame size={14} strokeWidth={2} />}
+          label="Popular"
+        />
+        <SidebarBtn
+          isActive={view === 'feed' && activeTopic === 'posts'}
           onClick={() => { onSelect('posts'); onViewChange('feed'); }}
-        >
-          <MessageSquare size={14} style={{ flexShrink: 0, color: view === 'feed' && activeTopic === 'posts' ? 'var(--text-primary)' : 'var(--text-disabled)' }} />
-          Posts
-        </button>
+          icon={<MessageSquare size={14} strokeWidth={2} />}
+          label="Posts"
+        />
       </div>
 
       {/* ── Explore ── */}
@@ -115,133 +112,189 @@ export default function Sidebar({ topics, activeTopic, stats, onSelect, view, on
         {['geopolitics', 'weather', 'finance', 'awareness', 'technology'].map(topic => {
           const isActive = view === 'feed' && activeTopic === topic;
           const variant  = resolveVariant(topic);
-          const color    = COLOR_MAP[variant] ?? 'var(--text-muted)';
+          const color    = ACCENT_COLORS[variant] ?? 'var(--text-muted)';
           const Icon     = topicIcon(topic);
 
           return (
             <button
               key={topic}
-              className={`sidebar-item ${isActive ? 'active' : ''}`}
+              className={`sidebar-item${isActive ? ' active' : ''}`}
               onClick={() => { onSelect(topic); onViewChange('feed'); }}
+              style={isActive ? { '--active-color': color } as React.CSSProperties : undefined}
             >
               <Icon
                 size={14}
-                style={{ flexShrink: 0, color: isActive ? color : 'var(--text-disabled)' }}
+                strokeWidth={2}
+                style={{ flexShrink: 0, color: isActive ? color : 'var(--text-disabled)', transition: 'color 150ms' }}
               />
               <span style={{ textTransform: 'capitalize', flex: 1, textAlign: 'left' }}>
                 {topic}
               </span>
+              {isActive && (
+                <span style={{
+                  width: 5, height: 5, borderRadius: '50%',
+                  background: color, flexShrink: 0,
+                  boxShadow: `0 0 6px ${color}`,
+                }} />
+              )}
             </button>
           );
         })}
       </div>
 
-      {/* ── Views ── */}
+      {/* ── Tools ── */}
       <div className="sidebar-section">
         <p className="sidebar-label">Tools</p>
-        <button
+
+        <SidebarBtn
           id="nav-scraping"
-          className={`sidebar-item ${view === 'scraping' ? 'active' : ''}`}
+          isActive={view === 'scraping'}
           onClick={() => onViewChange('scraping')}
-        >
-          <Target
-            size={14}
-            style={{ flexShrink: 0, color: view === 'scraping' ? 'var(--text-primary)' : 'var(--text-disabled)' }}
-          />
-          Scraping Engine
-          <ChevronRight size={12} style={{ marginLeft: 'auto', color: 'var(--text-disabled)' }} />
-        </button>
-        <button
+          icon={<Target size={14} strokeWidth={2} />}
+          label="Scraping Engine"
+          chevron
+          badge={<span style={{
+            fontSize: 9, padding: '1px 5px', borderRadius: 99,
+            background: 'rgba(59,130,246,0.12)', color: 'var(--accent)',
+            fontWeight: 700, border: '1px solid var(--accent-border)',
+            fontFamily: 'Geist Mono, monospace', letterSpacing: '0.02em',
+          }}>CLI</span>}
+        />
+        <SidebarBtn
           id="nav-pipeline"
-          className={`sidebar-item ${view === 'pipeline' ? 'active' : ''}`}
+          isActive={view === 'pipeline'}
           onClick={() => onViewChange('pipeline')}
-        >
-          <Settings
-            size={14}
-            style={{ flexShrink: 0, color: view === 'pipeline' ? 'var(--text-primary)' : 'var(--text-disabled)' }}
-          />
-          Pipeline
-          <ChevronRight size={12} style={{ marginLeft: 'auto', color: 'var(--text-disabled)' }} />
-        </button>
-        <button
+          icon={<Settings size={14} strokeWidth={2} />}
+          label="Pipeline"
+          chevron
+        />
+        <SidebarBtn
           id="nav-analytics"
-          className={`sidebar-item ${view === 'analytics' ? 'active' : ''}`}
+          isActive={view === 'analytics'}
           onClick={() => onViewChange('analytics')}
-        >
-          <BarChart2
-            size={14}
-            style={{ flexShrink: 0, color: view === 'analytics' ? 'var(--text-primary)' : 'var(--text-disabled)' }}
-          />
-          Analytics
-          <ChevronRight size={12} style={{ marginLeft: 'auto', color: 'var(--text-disabled)' }} />
-        </button>
-        <button
+          icon={<BarChart2 size={14} strokeWidth={2} />}
+          label="Analytics"
+          chevron
+        />
+        <SidebarBtn
           id="nav-telemetry"
-          className={`sidebar-item ${view === 'telemetry' ? 'active' : ''}`}
+          isActive={view === 'telemetry'}
           onClick={() => onViewChange('telemetry')}
-        >
-          <Activity
-            size={14}
-            style={{ flexShrink: 0, color: view === 'telemetry' ? 'var(--text-primary)' : 'var(--text-disabled)' }}
-          />
-          Telemetry
-          <ChevronRight size={12} style={{ marginLeft: 'auto', color: 'var(--text-disabled)' }} />
-        </button>
-        <button
+          icon={<Activity size={14} strokeWidth={2} />}
+          label="Telemetry"
+          chevron
+        />
+        <SidebarBtn
           id="nav-graph"
-          className={`sidebar-item ${view === 'graph' ? 'active' : ''}`}
+          isActive={view === 'graph'}
           onClick={() => onViewChange('graph')}
-        >
-          <Network
-            size={14}
-            style={{ flexShrink: 0, color: view === 'graph' ? 'var(--text-primary)' : 'var(--text-disabled)' }}
-          />
-          Knowledge Graph
-          <ChevronRight size={12} style={{ marginLeft: 'auto', color: 'var(--text-disabled)' }} />
-        </button>
-
-        {/* Dossier Canvas */}
-        <button
+          icon={<Network size={14} strokeWidth={2} />}
+          label="Knowledge Graph"
+          chevron
+        />
+        <SidebarBtn
           id="nav-dossier"
-          className={`sidebar-item ${view === 'dossier' ? 'active' : ''}`}
+          isActive={view === 'dossier'}
           onClick={() => onViewChange('dossier')}
-        >
-          <FileText
-            size={14}
-            style={{ flexShrink: 0, color: view === 'dossier' ? 'var(--text-primary)' : 'var(--text-disabled)' }}
-          />
-          Dossier Canvas
-          <ChevronRight size={12} style={{ marginLeft: 'auto', color: 'var(--text-disabled)' }} />
-        </button>
+          icon={<FileText size={14} strokeWidth={2} />}
+          label="Dossier Canvas"
+          chevron
+        />
 
-        {/* SummyAI */}
+        {/* SummyAI — with AI badge + notification dot */}
         <button
           id="nav-summy"
-          className={`sidebar-item ${aiOpen ? 'active' : ''}`}
+          className={`sidebar-item${aiOpen ? ' active' : ''}`}
           onClick={() => onViewChange('summy')}
         >
           <div style={{ position: 'relative', flexShrink: 0 }}>
-            <Sparkles size={14} style={{ color: aiOpen ? 'var(--text-primary)' : 'var(--text-disabled)' }} />
+            <Sparkles
+              size={14}
+              strokeWidth={2}
+              style={{ color: aiOpen ? 'var(--accent)' : 'var(--text-disabled)', transition: 'color 150ms' }}
+            />
             {!aiOpen && (
               <span style={{
                 position: 'absolute', top: -2, right: -2,
                 width: 5, height: 5, borderRadius: '50%',
-                background: '#111827', boxShadow: '0 0 0 1.5px white',
+                background: 'var(--accent)',
+                boxShadow: '0 0 0 1.5px var(--bg-secondary)',
               }} />
             )}
           </div>
           <span style={{ flex: 1, textAlign: 'left' }}>SummyAI</span>
-          <span style={{ fontSize: 9, padding: '1px 5px', borderRadius: 99, background: 'var(--bg-tertiary)', color: 'var(--text-muted)', fontWeight: 700, border: '1px solid var(--border)' }}>AI</span>
+          <span style={{
+            fontSize: 9, padding: '1px 5px', borderRadius: 99,
+            background: aiOpen ? 'var(--accent-dim)' : 'var(--bg-tertiary)',
+            color: aiOpen ? 'var(--accent)' : 'var(--text-disabled)',
+            fontWeight: 700,
+            border: `1px solid ${aiOpen ? 'var(--accent-border)' : 'var(--border)'}`,
+            fontFamily: 'Geist Mono, monospace',
+            transition: 'all 150ms',
+          }}>AI</span>
         </button>
       </div>
 
       {/* ── Footer ── */}
-      <div style={{ padding: '0 20px 20px', marginTop: 'auto' }}>
-        <p style={{ fontSize: 11, color: 'var(--text-disabled)', lineHeight: 1.7 }}>
-          WebMining ML Pipeline<br />
-          News · Wikipedia · Reddit
+      <div style={{
+        marginTop: 'auto',
+        padding: '16px 18px 18px',
+        borderTop: '1px solid var(--border-light)',
+      }}>
+        <p style={{
+          fontSize: 10.5,
+          color: 'var(--text-disabled)',
+          lineHeight: 1.8,
+          fontFamily: 'Geist Mono, monospace',
+        }}>
+          WebMining Pipeline<br />
+          <span style={{ color: 'var(--text-muted)' }}>News · Wikipedia · Reddit</span>
         </p>
       </div>
     </nav>
+  );
+}
+
+/* ── Reusable sidebar button ── */
+interface SidebarBtnProps {
+  id?: string;
+  isActive: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+  chevron?: boolean;
+  badge?: React.ReactNode;
+}
+
+function SidebarBtn({ id, isActive, onClick, icon, label, chevron, badge }: SidebarBtnProps) {
+  return (
+    <button
+      id={id}
+      className={`sidebar-item${isActive ? ' active' : ''}`}
+      onClick={onClick}
+    >
+      <span style={{
+        flexShrink: 0,
+        color: isActive ? 'var(--accent)' : 'var(--text-disabled)',
+        transition: 'color 150ms',
+        display: 'flex',
+      }}>
+        {icon}
+      </span>
+      <span style={{ flex: 1, textAlign: 'left' }}>{label}</span>
+      {badge}
+      {chevron && (
+        <ChevronRight
+          size={11}
+          strokeWidth={2}
+          style={{
+            color: isActive ? 'var(--accent)' : 'var(--text-disabled)',
+            transition: 'color 150ms, transform 150ms',
+            transform: isActive ? 'translateX(1px)' : 'none',
+            flexShrink: 0,
+          }}
+        />
+      )}
+    </button>
   );
 }

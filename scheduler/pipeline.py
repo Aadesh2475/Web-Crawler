@@ -334,15 +334,21 @@ class PipelineOrchestrator:
             "saved":      saved,
         }
 
-    def run_targeted_ingestion(self, topic: str, user_email: str, limit: int = 15) -> Dict[str, Any]:
+    def run_targeted_ingestion(self, topic: str, user_email: str, limit: int = 30, context: str = "") -> Dict[str, Any]:
         """
         Execute a rate-limited ingestion pipeline for a single topic manually triggered by a user.
         """
+        try:
+            self.scheduler.pause_job("ingestion_pipeline")
+        except Exception:
+            pass
+
         run_id     = str(uuid.uuid4())[:8]
         started_at = datetime.utcnow()
+        search_query = f"{topic} {context}".strip() if context else topic
 
-        logger.info(f"══ Targeted run [{run_id}] started for '{topic}' by {user_email} ══")
-        self._emit("targeted_status", {"job_id": run_id, "message": f"Targeted pipeline initialized for '{topic}'", "status": "started"})
+        logger.info(f"══ Targeted run [{run_id}] started for '{search_query}' by {user_email} ══")
+        self._emit("targeted_status", {"job_id": run_id, "message": f"Targeted pipeline initialized for '{search_query}'", "status": "started"})
 
         totals = {
             "run_id":              run_id,
@@ -354,11 +360,13 @@ class PipelineOrchestrator:
             "articles_summarized": 0,
             "articles_saved":      0,
             "articles_embedded":   0,
+            "topic":               topic,
+            "context":             context,
             "status":              "running",
         }
 
         try:
-            self._emit("targeted_status", {"job_id": run_id, "message": f"Mining sources for {topic}..."})
+            self._emit("targeted_status", {"job_id": run_id, "message": f"Mining sources for {search_query}..."})
             
             # 1. Crawl
             from crawler.extended_crawlers import HackerNewsCrawler, ArxivCrawler, FinanceCrawler, NYTimesCrawler, GNewsCrawler, PolygonCrawler
@@ -383,7 +391,7 @@ class PipelineOrchestrator:
             raw: List[Dict[str, Any]] = []
             for crawler in targeted_crawlers:
                 try:
-                    results = crawler.fetch(topic)
+                    results = crawler.fetch(search_query)
                     if results:
                         raw.extend(results)
                         for r in results[:2]:
@@ -477,6 +485,11 @@ class PipelineOrchestrator:
             
             self.db.log_pipeline_run(totals)
             logger.info(f"══ Targeted run [{run_id}] {totals['status'].upper()} | fetched={totals['articles_fetched']} saved={totals['articles_saved']} ══")
+
+            try:
+                self.scheduler.resume_job("ingestion_pipeline")
+            except Exception:
+                pass
 
         return totals
 

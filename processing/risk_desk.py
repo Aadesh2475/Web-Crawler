@@ -17,8 +17,9 @@ class RiskDeskEngine:
         cache_key = f"risk_desk_forecast:{topic}"
 
         # Check cache unless forced refresh
-        if not force_refresh and redis_client.client:
-            cached = redis_client.client.get(cache_key)
+        # Check cache unless forced refresh
+        if not force_refresh:
+            cached = redis_client.get(cache_key)
             if cached:
                 try:
                     logger.info(f"Returning cached risk forecast for topic: {topic}")
@@ -117,8 +118,7 @@ Ensure the JSON is strictly valid. Do not wrap it in ```json ... ``` tags. Outpu
             forecast["last_updated"] = datetime.utcnow().isoformat() + "Z"
 
             # Cache in Redis with 1 hour TTL
-            if redis_client.client:
-                redis_client.client.setex(cache_key, 3600, json.dumps(forecast))
+            redis_client.setex(cache_key, 3600, json.dumps(forecast))
             logger.info("Successfully generated and cached risk forecast.")
             return forecast
         except Exception as e:

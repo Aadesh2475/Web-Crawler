@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { Play, Terminal, Activity, Database, Zap, Globe, Cpu, Search } from 'lucide-react';
+import { Play, Terminal, Activity, Database, Zap, Globe, Cpu, Search, Settings } from 'lucide-react';
 import { api } from '@/lib/api';
 
 interface PipelineEvent {
@@ -29,7 +29,7 @@ export default function PipelineControls({ onPipelineComplete }: { onPipelineCom
     const fetchStatus = async () => {
       try {
         const data = await api.status();
-        const ingestionJob = data.scheduler?.jobs?.find(j => j.id === 'ingestion_pipeline');
+        const ingestionJob = data.scheduler?.jobs?.find((j: any) => j.id === 'ingestion_pipeline');
         if (ingestionJob?.next_run) {
           setNextSync(ingestionJob.next_run);
         }
@@ -37,21 +37,17 @@ export default function PipelineControls({ onPipelineComplete }: { onPipelineCom
         console.error("Failed to fetch scheduler status", err);
       }
     };
-    
     fetchStatus();
-    const interval = setInterval(fetchStatus, 30000); // Poll every 30s
+    const interval = setInterval(fetchStatus, 30000);
     return () => clearInterval(interval);
   }, []);
 
-  // Fetch initial events from Redis to persist state across refreshes
   useEffect(() => {
     const fetchHistory = async () => {
       try {
         const data = await api.pipelineEvents();
         if (data.events && data.events.length > 0) {
           setEvents(data.events);
-          
-          // Calculate stats from history
           let discovered = 0;
           let savedCount = 0;
           const sources = new Set<string>();
@@ -59,7 +55,7 @@ export default function PipelineControls({ onPipelineComplete }: { onPipelineCom
           let lastTopic = '';
           let lastSource = '';
 
-          data.events.forEach(ev => {
+          data.events.forEach((ev: PipelineEvent) => {
             if (ev.type === 'mining') {
               discovered++;
               if (ev.source) sources.add(ev.source);
@@ -67,7 +63,6 @@ export default function PipelineControls({ onPipelineComplete }: { onPipelineCom
             } else if (ev.type === 'status') {
               if (ev.topic) lastTopic = ev.topic;
               if (typeof ev.saved === 'number') savedCount += ev.saved;
-              
               const msg = ev.message?.toLowerCase() || '';
               if (msg.includes('initialized') || msg.includes('processing') || msg.includes('mining') || msg.includes('indexing')) {
                 running = true;
@@ -78,12 +73,7 @@ export default function PipelineControls({ onPipelineComplete }: { onPipelineCom
             }
           });
 
-          setStats({
-            fetched: discovered,
-            saved: savedCount,
-            currentTopic: lastTopic,
-            currentSource: lastSource
-          });
+          setStats({ fetched: discovered, saved: savedCount, currentTopic: lastTopic, currentSource: lastSource });
           setActiveSources(sources);
           setIsRunning(running);
         }
@@ -94,7 +84,6 @@ export default function PipelineControls({ onPipelineComplete }: { onPipelineCom
     fetchHistory();
   }, [onPipelineComplete]);
 
-  // Force re-render for the countdown timer every second
   const [, setTick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => setTick(t => t + 1), 1000);
@@ -103,59 +92,47 @@ export default function PipelineControls({ onPipelineComplete }: { onPipelineCom
 
   useEffect(() => {
     const es = new EventSource('http://localhost:5000/pipeline/stream');
-    
     es.onopen = () => setConnectionStatus('connected');
     es.onerror = () => setConnectionStatus('error');
-
     es.onmessage = (event) => {
       try {
         const data: PipelineEvent = JSON.parse(event.data);
         if (data.type === 'ping') {
-           // Simulate slight fluctuations in metadata
-           setRealtimeMeta({ 
-             cpu: isRunning ? 45 + Math.floor(Math.random() * 30) : 2 + Math.floor(Math.random() * 3),
-             latency: 12 + Math.floor(Math.random() * 8)
-           });
-           return;
+          setRealtimeMeta({
+            cpu: isRunning ? 45 + Math.floor(Math.random() * 30) : 2 + Math.floor(Math.random() * 3),
+            latency: 12 + Math.floor(Math.random() * 8),
+          });
+          return;
         }
         if (data.type === 'connected') return;
 
-        setEvents(prev => [...prev.slice(-49), data]); // Limit to 50 items
-        
-        // If we receive mining or status events, ensure the UI shows the "Active" state
-        // even if the user didn't manually trigger the run.
+        setEvents(prev => [...prev.slice(-49), data]);
         if (data.type === 'mining' || (data.type === 'status' && !data.message?.toLowerCase().includes('completed'))) {
-           if (!isRunning) setIsRunning(true);
+          if (!isRunning) setIsRunning(true);
         }
 
         if (data.type === 'mining') {
-          setStats(prev => ({
-            ...prev,
-            fetched: prev.fetched + 1,
-            currentSource: data.source || prev.currentSource
-          }));
+          setStats(prev => ({ ...prev, fetched: prev.fetched + 1, currentSource: data.source || prev.currentSource }));
           setActiveSources(prev => new Set(prev).add(data.source || ''));
         } else if (data.type === 'status') {
           if (data.topic) setStats(prev => ({ ...prev, currentTopic: data.topic! }));
           if (typeof data.saved === 'number' && !isNaN(data.saved)) {
             setStats(prev => ({ ...prev, saved: prev.saved + data.saved! }));
-            if (data.saved > 0) onPipelineComplete?.(); 
+            if (data.saved > 0) onPipelineComplete?.();
           }
           const msg = data.message?.toLowerCase() || '';
           if (msg.includes('completed pipeline cycle') || msg.includes('finished ingestion')) {
-             // We keep isRunning = true because indexing follows
-             onPipelineComplete?.(); 
+            onPipelineComplete?.();
           }
           if (msg.includes('indexed') || msg.includes('up to date') || msg.includes('intelligence updated')) {
-             setIsRunning(false);
-             onPipelineComplete?.();
+            setIsRunning(false);
+            onPipelineComplete?.();
           }
         }
       } catch (err) {
         console.error("SSE Parse Error", err);
       }
     };
-
     return () => es.close();
   }, [onPipelineComplete]);
 
@@ -171,15 +148,14 @@ export default function PipelineControls({ onPipelineComplete }: { onPipelineCom
     setStats({ fetched: 0, saved: 0, currentTopic: '', currentSource: '' });
     setActiveSources(new Set());
     setEvents([{ type: 'status', message: 'Initiating global intelligence harvest...', timestamp: new Date().toISOString() }]);
-    
     try {
       const response = await api.pipelineRun() as any;
       if (response.status === 'error') throw new Error(response.message);
     } catch (err) {
-      setEvents(prev => [...prev, { 
-        type: 'status', 
-        message: `CRITICAL ERROR: ${err instanceof Error ? err.message : 'Failed to reach mining core.'}`, 
-        timestamp: new Date().toISOString() 
+      setEvents(prev => [...prev, {
+        type: 'status',
+        message: `CRITICAL ERROR: ${err instanceof Error ? err.message : 'Failed to reach mining core.'}`,
+        timestamp: new Date().toISOString(),
       }]);
       setIsRunning(false);
     }
@@ -189,7 +165,6 @@ export default function PipelineControls({ onPipelineComplete }: { onPipelineCom
     if (!target) return 'calculating...';
     const diff = new Date(target).getTime() - new Date().getTime();
     if (diff <= 0) return 'starting...';
-    
     const mins = Math.floor(diff / 60000);
     const secs = Math.floor((diff % 60000) / 1000);
     return `${mins}m ${secs}s`;
@@ -205,76 +180,131 @@ export default function PipelineControls({ onPipelineComplete }: { onPipelineCom
     }
   };
 
+  const connDot = {
+    connected: { color: 'var(--green)', bg: 'var(--green-bg)' },
+    error: { color: 'var(--red)', bg: 'var(--red-bg)' },
+    connecting: { color: 'var(--orange)', bg: 'var(--orange-bg)' },
+  }[connectionStatus];
+
   return (
-    <div className="pipeline-container">
-      {/* Control Header */}
-      <div className="pipeline-header-card">
-        <div className="pipeline-info">
-          <div className={`pipeline-icon-wrap ${isRunning ? 'active' : ''}`}>
-            <Cpu size={22} />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+
+      {/* ── Page Header ── */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 20, borderBottom: '1px solid var(--border)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <div style={{
+            width: 38, height: 38, borderRadius: 10,
+            background: isRunning ? 'var(--accent-dim)' : 'var(--bg-tertiary)',
+            border: isRunning ? '1px solid var(--accent-border)' : '1px solid var(--border)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+            transition: 'background 300ms, border-color 300ms',
+          }}>
+            <Cpu size={18} color={isRunning ? 'var(--accent)' : 'var(--text-disabled)'} strokeWidth={2} style={{ transition: 'color 300ms' }} />
           </div>
-          <div className="pipeline-text">
-            <h3 className="pipeline-title">
+          <div>
+            <h1 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.03em', display: 'flex', alignItems: 'center', gap: 8 }}>
               Mining Engine
-              <span className="autosync-badge">AUTOSYNC ACTIVE</span>
-            </h3>
-            <p className="pipeline-subtitle-text">
-              {isRunning 
-                ? `Mining ${stats.currentTopic || 'intelligence'}...` 
-                : `System monitoring... Next sync in: ${getTimeRemaining(nextSync)}`}
+              <span style={{
+                fontSize: 9, fontWeight: 800, padding: '2px 7px', borderRadius: 20,
+                background: 'var(--blue-bg)', color: 'var(--accent)',
+                border: '1px solid var(--accent-border)',
+                letterSpacing: '0.05em', fontFamily: 'Geist Mono, monospace',
+              }}>AUTOSYNC</span>
+            </h1>
+            <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '2px 0 0', letterSpacing: '-0.01em' }}>
+              {isRunning
+                ? `Mining ${stats.currentTopic || 'intelligence'}…`
+                : `System idle — Next sync in: ${getTimeRemaining(nextSync)}`}
             </p>
           </div>
         </div>
-        <button
-          onClick={runPipeline}
-          disabled={isRunning}
-          className={`btn btn-primary ${isRunning ? 'running' : ''}`}
-          style={{ padding: '10px 24px', borderRadius: 12 }}
-        >
-          {isRunning ? <Activity className="spin" size={16} /> : <Play size={16} fill="currentColor" />}
-          {isRunning ? 'CYCLE ACTIVE' : 'RUN PIPELINE'}
-        </button>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {/* Connection status */}
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 6,
+            padding: '5px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600,
+            background: connDot.bg, color: connDot.color,
+            fontFamily: 'Geist Mono, monospace', letterSpacing: '0.03em',
+          }}>
+            <span style={{ width: 5, height: 5, borderRadius: '50%', background: connDot.color, animation: connectionStatus === 'connected' ? 'pipeline-ping 2s ease-out infinite' : 'none' }} />
+            {connectionStatus.toUpperCase()}
+          </div>
+          <button
+            onClick={runPipeline}
+            disabled={isRunning}
+            className={`btn btn-primary`}
+            style={{ padding: '9px 20px', borderRadius: 8, fontSize: 13, opacity: isRunning ? 0.65 : 1 }}
+          >
+            {isRunning ? <Activity size={14} style={{ animation: 'pipeline-spin 1s linear infinite' }} /> : <Play size={14} fill="currentColor" />}
+            {isRunning ? 'CYCLE ACTIVE' : 'RUN PIPELINE'}
+          </button>
+        </div>
       </div>
 
-      {/* Metrics Row */}
-      <div className="pipeline-metrics">
-        <MetricCard icon={<Search size={18} color="var(--blue)" />} label="Discoveries" value={stats.fetched} />
-        <MetricCard icon={<Database size={18} color="var(--purple)" />} label="Stored Intel" value={stats.saved} />
-        <MetricCard icon={<Globe size={18} color="var(--green)" />} label="Sources Hit" value={activeSources.size} />
+      {/* ── Metrics Row ── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16 }}>
+        <MetricCard icon={<Search size={14} />} label="Discoveries" value={stats.fetched} color="var(--accent)" />
+        <MetricCard icon={<Database size={14} />} label="Stored Intel" value={stats.saved} color="var(--purple)" />
+        <MetricCard icon={<Globe size={14} />} label="Sources Hit" value={activeSources.size} color="var(--green)" />
       </div>
 
-      <div className="pipeline-body">
+      {/* ── Body: Console + Visualizer ── */}
+      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 20, height: 520 }}>
+
         {/* Console */}
-        <div className="pipeline-console">
-          <div className="console-header">
-            <div className="console-label">
-              <Terminal size={12} style={{ marginRight: 6 }} />
+        <div className="double-bezel-outer" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', height: '100%' }}>
+          <div style={{
+            background: 'var(--bg-tertiary)',
+            padding: '10px 16px',
+            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+            borderBottom: '1px solid var(--border-light)',
+            borderRadius: '10px 10px 0 0',
+            flexShrink: 0,
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)', fontSize: 10, fontFamily: 'Geist Mono, monospace', fontWeight: 700 }}>
+              <Terminal size={11} />
               CORE_TELEMETRY_STREAM
             </div>
-            <div className="console-dots">
-              <span className="dot red" />
-              <span className="dot yellow" />
-              <span className="dot green" />
+            <div style={{ display: 'flex', gap: 5 }}>
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#ef4444', display: 'block', opacity: 0.7 }} />
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#f59e0b', display: 'block', opacity: 0.7 }} />
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10b981', display: 'block', opacity: 0.7 }} />
             </div>
           </div>
-          <div ref={scrollRef} className="console-content">
+          <div
+            ref={scrollRef}
+            style={{
+              flex: 1,
+              padding: '14px 16px',
+              overflowY: 'auto',
+              fontFamily: 'Geist Mono, JetBrains Mono, monospace',
+              fontSize: 11.5,
+              lineHeight: 1.65,
+              color: 'var(--text-secondary)',
+            }}
+          >
             {events.length === 0 && (
-              <div className="console-empty">
-                {connectionStatus === 'connecting' ? 'ESTABLISHING HANDSHAKE...' : 
-                 connectionStatus === 'error' ? 'CORE OFFLINE - CHECK BACKEND' : 
+              <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-disabled)', fontWeight: 700, letterSpacing: '0.15em', fontSize: 11 }}>
+                {connectionStatus === 'connecting' ? 'ESTABLISHING HANDSHAKE...' :
+                 connectionStatus === 'error' ? 'CORE OFFLINE — CHECK BACKEND' :
                  'AWAITING TELEMETRY...'}
               </div>
             )}
             {events.map((ev, i) => (
-              <div key={i} className={`console-line ${ev.type}`}>
-                <span className="console-time">[{formatTimestamp(ev.timestamp)}]</span>
+              <div key={i} style={{ marginBottom: 4, display: 'flex', gap: 10, wordBreak: 'break-all' }}>
+                <span style={{ color: 'var(--text-disabled)', flexShrink: 0 }}>[{formatTimestamp(ev.timestamp)}]</span>
                 {ev.type === 'mining' ? (
-                  <span className="console-text">
-                    <b style={{ color: 'var(--blue)' }}>MINED</b> » <span style={{ color: '#fff' }}>{ev.source}:</span> {ev.title}
+                  <span>
+                    <b style={{ color: 'var(--accent)' }}>MINED</b>
+                    {' › '}
+                    <span style={{ color: 'var(--text-primary)' }}>{ev.source}:</span>
+                    {' '}{ev.title}
                   </span>
                 ) : (
-                  <span className="console-text">
-                    <b style={{ color: 'var(--green)' }}>LOG</b> » {ev.message}
+                  <span>
+                    <b style={{ color: 'var(--green)' }}>LOG</b>
+                    {' › '}{ev.message}
                   </span>
                 )}
               </div>
@@ -283,250 +313,140 @@ export default function PipelineControls({ onPipelineComplete }: { onPipelineCom
         </div>
 
         {/* Visualizer */}
-        <div className="pipeline-visualizer">
-           <h4 className="visual-title">
-             <Activity size={14} /> LIVE VISUALIZER
-           </h4>
-           
-           <div className="visual-core">
-              <div className={`radar-outer ${isRunning ? 'animate' : ''}`}>
-                <div className="radar-inner">
-                  <div className={`radar-center ${isRunning ? 'active' : ''}`}>
-                    <Zap size={24} />
+        <div className="double-bezel-outer" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+          <div className="double-bezel-inner" style={{ flex: 1, padding: '20px 20px', display: 'flex', flexDirection: 'column' }}>
+            <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-disabled)', marginBottom: 28, display: 'flex', alignItems: 'center', gap: 7, fontFamily: 'Geist Mono, monospace', letterSpacing: '0.07em' }}>
+              <Activity size={12} />
+              LIVE VISUALIZER
+            </div>
+
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 28 }}>
+              {/* Radar */}
+              <div style={{
+                width: 110, height: 110,
+                borderRadius: '50%',
+                border: '1px solid var(--border)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                position: 'relative',
+                animation: isRunning ? 'radar-pulse 2s ease-out infinite' : 'none',
+              }}>
+                <div style={{
+                  width: 80, height: 80,
+                  borderRadius: '50%',
+                  border: '1px solid var(--border-light)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                }}>
+                  <div style={{
+                    width: 52, height: 52,
+                    borderRadius: '50%',
+                    background: isRunning ? 'var(--accent)' : 'var(--bg-tertiary)',
+                    color: isRunning ? '#fff' : 'var(--text-disabled)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    transition: 'all 400ms var(--ease-out)',
+                    boxShadow: isRunning ? 'var(--shadow)' : 'none',
+                    transform: isRunning ? 'scale(1.05)' : 'scale(1)',
+                  }}>
+                    <Zap size={20} />
                   </div>
                 </div>
-                {isRunning && [0,1,2,3].map(i => <div key={i} className="radar-orbit" style={{ transform: `rotate(${i * 90}deg)` }} />)}
+                {isRunning && [0, 1, 2, 3].map(i => (
+                  <div key={i} style={{
+                    position: 'absolute',
+                    width: 5, height: 5,
+                    background: 'var(--accent)',
+                    borderRadius: '50%',
+                    top: 0, left: '50%',
+                    marginLeft: -2.5,
+                    transformOrigin: '2.5px 55px',
+                    animation: `orbit 4s linear infinite`,
+                    animationDelay: `${i * -1}s`,
+                  }} />
+                ))}
               </div>
 
-              <div className="visual-status">
-                 <p className="status-label">{isRunning ? 'HARVESTING DATA' : 'ENGINE STANDBY'}</p>
-                 <p className="status-meta">LATENCY: {realtimeMeta.latency}ms | BUF: 1024</p>
+              {/* Status labels */}
+              <div style={{ textAlign: 'center' }}>
+                <p style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-primary)', margin: 0, letterSpacing: '-0.01em' }}>
+                  {isRunning ? 'HARVESTING DATA' : 'ENGINE STANDBY'}
+                </p>
+                <p style={{ fontSize: 9.5, fontFamily: 'Geist Mono, monospace', color: 'var(--text-muted)', margin: '4px 0 0' }}>
+                  LATENCY: {realtimeMeta.latency}ms | BUF: 1024
+                </p>
               </div>
 
-              <div className="visual-progress">
-                 <div className="progress-labels">
-                    <span>CPU_LOAD</span>
-                    <span>{realtimeMeta.cpu}%</span>
-                 </div>
-                 <div className="progress-bar-bg">
-                    <div className="progress-bar-fill" style={{ width: `${realtimeMeta.cpu}%` }} />
-                 </div>
+              {/* CPU Bar */}
+              <div style={{ width: '100%' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9.5, fontWeight: 700, color: 'var(--text-disabled)', marginBottom: 5, fontFamily: 'Geist Mono, monospace' }}>
+                  <span>CPU_LOAD</span>
+                  <span>{realtimeMeta.cpu}%</span>
+                </div>
+                <div style={{ width: '100%', height: 5, background: 'var(--bg)', borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border-light)' }}>
+                  <div style={{ height: '100%', width: `${realtimeMeta.cpu}%`, background: 'var(--accent)', transition: 'width 600ms cubic-bezier(0.25, 1, 0.5, 1)' }} />
+                </div>
               </div>
-           </div>
+            </div>
+          </div>
         </div>
       </div>
 
       <style>{`
-        .pipeline-container { display: flex; flex-direction: column; gap: 24px; padding-top: 10px; }
-        
-        .pipeline-header-card {
-          background: #fff;
-          border: 1px solid var(--border);
-          border-radius: 16px;
-          padding: 24px;
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          box-shadow: var(--shadow-sm);
+        @keyframes pipeline-spin { to { transform: rotate(360deg); } }
+        @keyframes pipeline-ping {
+          0% { opacity: 0.9; transform: scale(1); }
+          70% { opacity: 0; transform: scale(2); }
+          100% { opacity: 0; transform: scale(2); }
         }
-        
-        .pipeline-info { display: flex; align-items: center; gap: 16px; }
-        .pipeline-icon-wrap {
-          width: 48px;
-          height: 48px;
-          border-radius: 12px;
-          background: var(--bg-tertiary);
-          color: var(--text-disabled);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          transition: all 0.3s ease;
+        @keyframes radar-pulse {
+          0% { box-shadow: 0 0 0 0 rgba(91,156,246,0.15); }
+          100% { box-shadow: 0 0 0 20px rgba(91,156,246,0); }
         }
-        .pipeline-icon-wrap.active {
-          background: var(--text-primary);
-          color: #fff;
-          box-shadow: 0 0 15px rgba(0,0,0,0.1);
+        @keyframes orbit {
+          from { transform: rotate(0deg) translateY(-52px); }
+          to { transform: rotate(360deg) translateY(-52px); }
         }
-        
-        .pipeline-title { font-size: 17px; font-weight: 700; color: var(--text-primary); margin: 0; display: flex; align-items: center; gap: 10px; }
-        .autosync-badge {
-          font-size: 9px;
-          background: var(--blue-bg);
-          color: var(--blue);
-          padding: 2px 8px;
-          border-radius: 20px;
-          border: 1px solid rgba(0, 102, 255, 0.1);
-          letter-spacing: 0.5px;
-          font-weight: 800;
-        }
-        .pipeline-subtitle-text { font-size: 13px; color: var(--text-muted); margin: 2px 0 0; }
-        
-        .pipeline-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-        .metric-card {
-          background: #fff;
-          border: 1px solid var(--border);
-          border-radius: 16px;
-          padding: 16px 20px;
-          display: flex;
-          align-items: center;
-          gap: 16px;
-          box-shadow: var(--shadow-sm);
-        }
-        .metric-icon { 
-          background: var(--bg-secondary);
-          width: 38px; height: 38px;
-          border-radius: 10px;
-          display: flex; align-items: center; justify-content: center;
-        }
-        .metric-label { font-size: 10px; font-weight: 800; color: var(--text-disabled); text-transform: uppercase; letter-spacing: 1px; margin: 0; }
-        .metric-value { font-size: 20px; font-weight: 700; color: var(--text-primary); margin: 0; }
-
-        .pipeline-body { 
-          display: grid; 
-          grid-template-columns: 2fr 1fr; 
-          gap: 24px; 
-          height: 540px; /* Fixed height for stability */
-          overflow: hidden;
-          margin-top: 10px;
-        }
-        
-        .pipeline-console {
-          background: #0f172a;
-          border-radius: 16px;
-          overflow: hidden;
-          display: flex;
-          flex-direction: column;
-          border: 1px solid #1e293b;
-          box-shadow: var(--shadow);
-          height: 100%;
-        }
-        .console-header {
-          background: #1e293b;
-          padding: 10px 16px;
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          border-bottom: 1px solid #334155;
-        }
-        .console-label { color: #94a3b8; font-size: 10px; font-family: monospace; font-weight: 700; display: flex; align-items: center; }
-        .console-dots { display: flex; gap: 6px; }
-        .dot { width: 8px; height: 8px; border-radius: 50%; opacity: 0.5; }
-        .dot.red { background: #ef4444; }
-        .dot.yellow { background: #f59e0b; }
-        .dot.green { background: #10b981; }
-
-        .console-content {
-          flex: 1;
-          padding: 16px;
-          overflow-y: auto;
-          font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
-          font-size: 12px;
-          line-height: 1.6;
-          color: #94a3b8;
-          scrollbar-width: thin;
-        }
-        .console-empty { height: 100%; display: flex; align-items: center; justify-content: center; color: #334155; font-weight: 700; letter-spacing: 2px; }
-        .console-line { margin-bottom: 4px; display: flex; gap: 12px; word-break: break-all; overflow-x: hidden; }
-        .console-time { color: #475569; flex-shrink: 0; }
-        .console-text { word-break: break-word; }
-
-        .pipeline-visualizer {
-          background: #fff;
-          border: 1px solid var(--border);
-          border-radius: 16px;
-          padding: 24px;
-          display: flex;
-          flex-direction: column;
-          box-shadow: var(--shadow-sm);
-          height: 100%; /* Match console height */
-        }
-        .visual-title { font-size: 11px; font-weight: 800; color: var(--text-disabled); margin-bottom: 30px; display: flex; align-items: center; gap: 8px; }
-        .visual-core { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 40px; }
-        
-        .radar-outer {
-          width: 120px; height: 120px;
-          border-radius: 50%;
-          border: 1px solid var(--border);
-          display: flex; align-items: center; justify-content: center;
-          position: relative;
-        }
-        .radar-outer.animate { animation: pulse 2s infinite; }
-        .radar-inner {
-          width: 90px; height: 90px;
-          border-radius: 50%;
-          border: 1px solid var(--border-light);
-          display: flex; align-items: center; justify-content: center;
-        }
-        .radar-center {
-          width: 60px; height: 60px;
-          border-radius: 50%;
-          background: var(--bg-tertiary);
-          color: var(--text-disabled);
-          display: flex; align-items: center; justify-content: center;
-          transition: all 0.3s;
-        }
-        .radar-center.active { background: var(--text-primary); color: #fff; transform: scale(1.1); box-shadow: 0 4px 15px rgba(0,0,0,0.2); }
-        
-        .radar-orbit {
-          position: absolute;
-          width: 6px; height: 6px;
-          background: var(--blue);
-          border-radius: 50%;
-          top: 0; left: 50%;
-          margin-left: -3px;
-          transform-origin: 3px 60px;
-          animation: orbit 4s linear infinite;
-        }
-
-        .visual-status { text-align: center; }
-        .status-label { font-size: 13px; font-weight: 700; color: var(--text-primary); margin: 0; }
-        .status-meta { font-size: 10px; font-family: monospace; color: var(--text-muted); margin: 4px 0 0; }
-
-        .visual-progress { width: 100%; margin-top: 20px; }
-        .progress-labels { display: flex; justify-content: space-between; font-size: 10px; font-weight: 700; color: var(--text-disabled); margin-bottom: 6px; }
-        .progress-bar-bg { width: 100%; height: 6px; background: var(--bg-tertiary); border-radius: 10px; overflow: hidden; }
-        .progress-bar-fill { height: 100%; background: var(--text-primary); transition: width 0.5s ease; }
-
-        .spin { animation: spin 1s linear infinite; }
-        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-        @keyframes orbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-        @keyframes pulse { 0% { box-shadow: 0 0 0 0px rgba(0,0,0,0.05); } 100% { box-shadow: 0 0 0 20px rgba(0,0,0,0); } }
-        
-        .pulse-border { animation: border-pulse 0.6s ease-out; }
-        @keyframes border-pulse {
-          0% { border-color: var(--border); box-shadow: 0 0 0 0 var(--blue-bg); }
-          50% { border-color: var(--blue); box-shadow: 0 0 0 4px var(--blue-bg); }
-          100% { border-color: var(--border); box-shadow: 0 0 0 0 var(--blue-bg); }
-        }
-
         @media (max-width: 900px) {
-          .pipeline-body { grid-template-columns: 1fr; }
-          .pipeline-metrics { grid-template-columns: 1fr; }
+          .pipeline-body-grid { grid-template-columns: 1fr !important; }
         }
       `}</style>
     </div>
   );
 }
 
-function MetricCard({ icon, label, value }: { icon: any, label: string, value: number }) {
+function MetricCard({ icon, label, value, color }: { icon: React.ReactNode; label: string; value: number; color: string }) {
   const [isPulsing, setIsPulsing] = useState(false);
   const prevValue = useRef(value);
 
   useEffect(() => {
     if (value !== prevValue.current) {
       setIsPulsing(true);
-      const timer = setTimeout(() => setIsPulsing(false), 600);
+      const timer = setTimeout(() => setIsPulsing(false), 500);
       prevValue.current = value;
       return () => clearTimeout(timer);
     }
   }, [value]);
 
   return (
-    <div className={`metric-card ${isPulsing ? 'pulse-border' : ''}`}>
-      <div className="metric-icon">{icon}</div>
-      <div>
-        <p className="metric-label">{label}</p>
-        <p className="metric-value">{value}</p>
+    <div
+      className="double-bezel-outer"
+      style={{ transition: 'border-color 400ms, box-shadow 400ms', borderColor: isPulsing ? 'var(--border-strong)' : undefined, boxShadow: isPulsing ? 'var(--shadow-sm)' : undefined }}
+    >
+      <div className="double-bezel-inner" style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 14 }}>
+        <div style={{
+          width: 34, height: 34, borderRadius: 8,
+          background: 'var(--bg)', border: '1px solid var(--border-light)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+          color,
+        }}>
+          {icon}
+        </div>
+        <div>
+          <p style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', margin: '0 0 2px', fontFamily: 'Geist Mono, monospace' }}>
+            {label}
+          </p>
+          <p style={{ fontSize: 24, fontWeight: 800, color: 'var(--text-primary)', margin: 0, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.04em', transition: 'color 300ms' }}>
+            {value}
+          </p>
+        </div>
       </div>
     </div>
   );
