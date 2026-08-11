@@ -15,13 +15,21 @@ def check_env():
     from dotenv import load_dotenv
     load_dotenv()
     
-    required = ['DATABASE_URL', 'NEWS_API_KEY', 'GEMINI_API_KEY', 'REDIS_URL']
+    required = ['NEWS_API_KEY', 'GEMINI_API_KEY', 'REDIS_URL']
     missing = [v for v in required if not os.getenv(v)]
-    
+
+    db_ok = bool(os.getenv('DATABASE_URL') or os.getenv('DB_HOST'))
+    if not db_ok:
+        missing.append('DATABASE_URL or DB_HOST')
+
     for var in required:
         status = "OK" if os.getenv(var) else "MISSING"
         print(f"  {var:30} {status}")
-    
+    if db_ok:
+        print(f"  {'DATABASE_URL / DB_HOST':30} OK")
+    else:
+        print(f"  {'DATABASE_URL / DB_HOST':30} MISSING")
+
     print(f"\n  Status: {'PASS' if not missing else 'FAIL'}")
     return not missing
 

@@ -116,6 +116,8 @@ DB_USER=postgres
 DB_PASSWORD=your_password
 ```
 
+If you also set `DATABASE_URL`, the app will try that first. If the external connection fails, it will automatically fall back to the local `DB_HOST` / `DB_NAME` configuration.
+
 **Optional API keys** (significantly improves news coverage):
 - **NewsAPI** free key → https://newsapi.org/register
 - **Reddit API** → https://www.reddit.com/prefs/apps (create a "script" app)

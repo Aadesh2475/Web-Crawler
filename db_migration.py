@@ -10,7 +10,7 @@ def get_conn_str():
     except ImportError:
         pass
         
-    database_url = os.getenv("DATABASE_URL", "")
+    database_url = os.getenv("DATABASE_URL", "").strip().strip('"').strip("'")
     if database_url:
         return database_url
     

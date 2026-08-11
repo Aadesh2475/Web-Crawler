@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy import (
     Boolean, Column, DateTime, Float, Index, Integer,
-    String, Text, UniqueConstraint, create_engine, event,
+    String, Text, UniqueConstraint, create_engine, event, text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -154,19 +154,25 @@ class DatabaseManager:
     """High-level interface for all PostgreSQL operations."""
 
     def __init__(self, config: dict):
-        # Prefer DATABASE_URL env var (works directly with Neon's SSL URL)
-        database_url = os.getenv("DATABASE_URL", "")
+        database_url = self._get_database_url_from_env()
+        conn_str = None
 
         if database_url:
-            # Neon provides postgres:// — SQLAlchemy needs postgresql://
-            conn_str = database_url.replace("postgres://", "postgresql://", 1)
-            # Strip channel_binding param if present (not supported by psycopg2)
-            conn_str = conn_str.replace("&channel_binding=require", "").replace(
-                "?channel_binding=require&", "?"
-            )
+            conn_str = self._normalize_database_url(database_url)
+            conn_str = self._ensure_sqlalchemy_scheme(conn_str)
+            conn_str = self._strip_channel_binding(conn_str)
             logger.info("Database: using DATABASE_URL (Neon / external).")
-        else:
-            # Fall back to individual config values
+
+        if conn_str:
+            self.engine = self._create_engine(conn_str)
+            if not self._verify_connection():
+                logger.warning(
+                    "Unable to connect with DATABASE_URL. Falling back to storage.postgres config values."
+                )
+                self.engine.dispose()
+                self.engine = None
+
+        if not getattr(self, "engine", None):
             db_cfg = config["storage"]["postgres"]
             host   = os.getenv("DB_HOST",     db_cfg.get("host",     "localhost"))
             port   = os.getenv("DB_PORT",     str(db_cfg.get("port", 5432)))
@@ -175,14 +181,43 @@ class DatabaseManager:
             passwd = os.getenv("DB_PASSWORD", db_cfg.get("password", ""))
             conn_str = f"postgresql://{user}:{passwd}@{host}:{port}/{dbname}"
             logger.info(f"Database: {host}:{port}/{dbname}")
+            self.engine = self._create_engine(conn_str)
 
-        self.engine = create_engine(
+        self.SessionFactory = sessionmaker(bind=self.engine, expire_on_commit=False)
+
+    def _get_database_url_from_env(self) -> str:
+        raw_url = os.getenv("DATABASE_URL", "")
+        return raw_url.strip().strip('"').strip("'")
+
+    def _normalize_database_url(self, database_url: str) -> str:
+        return database_url.strip()
+
+    def _ensure_sqlalchemy_scheme(self, database_url: str) -> str:
+        if database_url.startswith("postgres://"):
+            return database_url.replace("postgres://", "postgresql://", 1)
+        return database_url
+
+    def _strip_channel_binding(self, conn_str: str) -> str:
+        return conn_str.replace("&channel_binding=require", "").replace(
+            "?channel_binding=require&", "?"
+        )
+
+    def _create_engine(self, conn_str: str):
+        return create_engine(
             conn_str,
             pool_pre_ping=True,
             pool_size=5,
             max_overflow=10,
         )
-        self.SessionFactory = sessionmaker(bind=self.engine, expire_on_commit=False)
+
+    def _verify_connection(self) -> bool:
+        try:
+            with self.engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return True
+        except Exception as exc:
+            logger.error(f"Database connection check failed: {exc}")
+            return False
 
     # ── Schema ──────────────────────────────────────────────
 

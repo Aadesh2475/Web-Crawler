@@ -10,7 +10,7 @@ with open("config.yaml", "r") as f:
 
 db_url = config.get("database", {}).get("url")
 if not db_url:
-    db_url = os.environ.get("DATABASE_URL")
+    db_url = os.environ.get("DATABASE_URL", "").strip().strip('"').strip("'")
 
 print(f"Connecting to {db_url}...")
 engine = create_engine(db_url)
