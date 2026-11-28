@@ -161,7 +161,7 @@ class DatabaseManager:
             conn_str = self._normalize_database_url(database_url)
             conn_str = self._ensure_sqlalchemy_scheme(conn_str)
             conn_str = self._strip_channel_binding(conn_str)
-            logger.info("Database: using DATABASE_URL (Neon / external).")
+            logger.info("Database: using configured external PostgreSQL DATABASE_URL.")
 
         if conn_str:
             self.engine = self._create_engine(conn_str)
@@ -472,10 +472,10 @@ class DatabaseManager:
     ) -> List[Article]:
         """Return a stable keyset page ordered by the shared feed-ranking score."""
         from sqlalchemy import and_, func, or_
-        from utils.feed_ranking import article_rank_expression
+        from utils.feed_ranking import article_rank_key_expression
 
         effective_at = func.coalesce(Article.published_at, Article.created_at)
-        rank_score = article_rank_expression(Article, as_of)
+        rank_key = article_rank_key_expression(Article, as_of)
         filters = [
             Article.is_relevant == True,  # noqa: E712
             Article.is_outdated == False,  # noqa: E712
@@ -496,7 +496,7 @@ class DatabaseManager:
         with self.SessionFactory() as session:
             query = session.query(
                 Article,
-                rank_score.label("feed_rank_score"),
+                rank_key.label("feed_rank_key"),
                 effective_at.label("feed_sort_at"),
             ).filter(*filters)
             if candidate_limit:
@@ -510,24 +510,24 @@ class DatabaseManager:
                 query = query.filter(Article.id.in_(candidate_ids))
 
             if cursor:
-                cursor_score = cursor["rank_score"]
+                cursor_key = cursor["rank_key"]
                 cursor_sort_at = cursor["sort_at"]
                 cursor_created_at = cursor["created_at"]
                 cursor_id = cursor["id"]
                 query = query.filter(
                     or_(
-                        rank_score < cursor_score,
+                        rank_key < cursor_key,
                         and_(
-                            rank_score == cursor_score,
+                            rank_key == cursor_key,
                             effective_at < cursor_sort_at,
                         ),
                         and_(
-                            rank_score == cursor_score,
+                            rank_key == cursor_key,
                             effective_at == cursor_sort_at,
                             Article.created_at < cursor_created_at,
                         ),
                         and_(
-                            rank_score == cursor_score,
+                            rank_key == cursor_key,
                             effective_at == cursor_sort_at,
                             Article.created_at == cursor_created_at,
                             Article.id < cursor_id,
@@ -537,7 +537,7 @@ class DatabaseManager:
 
             rows = (
                 query.order_by(
-                    rank_score.desc(),
+                    rank_key.desc(),
                     effective_at.desc(),
                     Article.created_at.desc(),
                     Article.id.desc(),
@@ -547,8 +547,8 @@ class DatabaseManager:
                 .all()
             )
             articles = []
-            for article, score, _sort_at in rows:
-                article._feed_rank_score = float(score)
+            for article, key, _sort_at in rows:
+                article._feed_rank_key = int(key)
                 articles.append(article)
             return articles
 

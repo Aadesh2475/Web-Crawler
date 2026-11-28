@@ -883,7 +883,7 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
                 "days": days,
                 "topics": topic_list,
                 "limit": limit,
-                "ranking": 2,
+                "ranking": 3,
                 "fields": fields,
             }
             query_fingerprint = hashlib.sha256(
@@ -897,7 +897,7 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
                     if sort_by == "latest" and "sort_at" not in cursor:
                         return _err("Invalid latest-feed cursor.", 400)
                     if sort_by == "default" and (
-                        "rank_score" not in cursor or "sort_at" not in cursor
+                        "rank_key" not in cursor or "sort_at" not in cursor
                     ):
                         return _err("Invalid default-feed cursor.", 400)
             except ValueError as exc:
@@ -1045,7 +1045,7 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
             "limit": limit,
             "days": days,
             "fields": fields,
-            "ranking": 2,
+            "ranking": 3,
         }
         query_fingerprint = hashlib.sha256(
             json.dumps(query_data, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -1053,7 +1053,7 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
         from utils.feed_pagination import cursor_for_article, decode_cursor
         try:
             cursor = decode_cursor(cursor_token, query_fingerprint) if cursor_token else None
-            if cursor and ("rank_score" not in cursor or "sort_at" not in cursor):
+            if cursor and ("rank_key" not in cursor or "sort_at" not in cursor):
                 return _err("Invalid ranked-feed cursor.", 400)
         except ValueError as exc:
             return _err(str(exc), 400)
@@ -1308,14 +1308,14 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
         cursor_token = request.args.get("cursor")
         if cursor_token and offset:
             return _err("Use either cursor or offset pagination, not both.", 400)
-        params = {"limit": limit, "fields": fields, "ranking": 2}
+        params = {"limit": limit, "fields": fields, "ranking": 3}
         fingerprint = hashlib.sha256(
             json.dumps(params, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
         from utils.feed_pagination import cursor_for_article, decode_cursor
         try:
             cursor = decode_cursor(cursor_token, fingerprint) if cursor_token else None
-            if cursor and ("rank_score" not in cursor or "sort_at" not in cursor):
+            if cursor and ("rank_key" not in cursor or "sort_at" not in cursor):
                 return _err("Invalid ranked-feed cursor.", 400)
         except ValueError as exc:
             return _err(str(exc), 400)
@@ -1368,14 +1368,14 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
         cursor_token = request.args.get("cursor")
         if cursor_token and offset:
             return _err("Use either cursor or offset pagination, not both.", 400)
-        params = {"limit": limit, "fields": fields, "ranking": 2}
+        params = {"limit": limit, "fields": fields, "ranking": 3}
         fingerprint = hashlib.sha256(
             json.dumps(params, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
         from utils.feed_pagination import cursor_for_article, decode_cursor
         try:
             cursor = decode_cursor(cursor_token, fingerprint) if cursor_token else None
-            if cursor and ("rank_score" not in cursor or "sort_at" not in cursor):
+            if cursor and ("rank_key" not in cursor or "sort_at" not in cursor):
                 return _err("Invalid ranked-feed cursor.", 400)
         except ValueError as exc:
             return _err(str(exc), 400)

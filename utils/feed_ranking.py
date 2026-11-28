@@ -13,6 +13,7 @@ WEIGHTS = {
     "freshness": 0.15,
 }
 FRESHNESS_HOURS = 72.0
+RANK_SCORE_SCALE = 1_000_000_000_000
 
 
 def _bounded_score(value: Any, default: float = 0.5) -> float:
@@ -58,3 +59,17 @@ def article_rank_expression(article_model: Any, as_of: datetime) -> Any:
         + WEIGHTS["attention"] * bounded(article_model.attention_score)
         + WEIGHTS["freshness"] * freshness
     )
+
+
+def article_rank_key_expression(article_model: Any, as_of: datetime) -> Any:
+    from sqlalchemy import BigInteger, cast, func
+
+    return cast(
+        func.round(article_rank_expression(article_model, as_of) * RANK_SCORE_SCALE),
+        BigInteger,
+    )
+
+
+def article_rank_key(score: float) -> int:
+    bounded_score = _bounded_score(score)
+    return int(math.floor(bounded_score * RANK_SCORE_SCALE + 0.5))

@@ -2,11 +2,10 @@
 
 import base64
 import json
-import math
 from datetime import datetime
 from typing import Any, Dict
 
-from utils.feed_ranking import article_rank_score
+from utils.feed_ranking import RANK_SCORE_SCALE, article_rank_key, article_rank_score
 
 
 def encode_cursor(payload: Dict[str, Any]) -> str:
@@ -21,7 +20,7 @@ def decode_cursor(token: str, query_fingerprint: str) -> Dict[str, Any]:
     try:
         padded = token + "=" * (-len(token) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
-        if not isinstance(payload, dict) or payload.get("v") != 1:
+        if not isinstance(payload, dict) or payload.get("v") != 2:
             raise ValueError
         if payload.get("query") != query_fingerprint:
             raise ValueError
@@ -41,10 +40,15 @@ def decode_cursor(token: str, query_fingerprint: str) -> Dict[str, Any]:
             payload["sort_at"] = datetime.fromisoformat(payload["sort_at"])
             if payload["sort_at"].tzinfo is not None:
                 raise ValueError
-        if "rank_score" in payload:
-            payload["rank_score"] = float(payload["rank_score"])
-            if not math.isfinite(payload["rank_score"]) or not 0 <= payload["rank_score"] <= 1:
+        if "rank_key" in payload:
+            rank_key = payload["rank_key"]
+            if (
+                isinstance(rank_key, bool)
+                or not isinstance(rank_key, int)
+                or not 0 <= rank_key <= RANK_SCORE_SCALE
+            ):
                 raise ValueError
+            payload["rank_key"] = rank_key
         if "priority" in payload:
             payload["priority"] = int(payload["priority"])
             if payload["priority"] not in (0, 1):
@@ -59,10 +63,10 @@ def cursor_for_article(
     sort_by: str,
     as_of: datetime,
     query_fingerprint: str,
-    rank_score: float | None = None,
+    rank_key: int | None = None,
 ) -> str:
     payload: Dict[str, Any] = {
-        "v": 1,
+        "v": 2,
         "query": query_fingerprint,
         "as_of": as_of.isoformat(),
         "created_at": article.created_at.isoformat(),
@@ -72,12 +76,12 @@ def cursor_for_article(
     if sort_by == "latest":
         payload["sort_at"] = (article.published_at or article.created_at).isoformat()
     else:
-        score = rank_score
-        if score is None:
-            score = getattr(article, "_feed_rank_score", None)
-        if score is None:
-            score = article_rank_score(article, as_of)
-        payload["rank_score"] = float(score)
+        key = rank_key
+        if key is None:
+            key = getattr(article, "_feed_rank_key", None)
+        if key is None:
+            key = article_rank_key(article_rank_score(article, as_of))
+        payload["rank_key"] = int(key)
         payload["sort_at"] = (article.published_at or article.created_at).isoformat()
 
     return encode_cursor(payload)

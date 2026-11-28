@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from utils.feed_pagination import cursor_for_article, decode_cursor
+from utils.feed_ranking import article_rank_score, article_rank_key
 
 
 class FeedCursorTests(unittest.TestCase):
@@ -22,7 +23,10 @@ class FeedCursorTests(unittest.TestCase):
         cursor = decode_cursor(token, "query-a")
 
         self.assertEqual(cursor["id"], 42)
-        self.assertGreater(cursor["rank_score"], 0)
+        self.assertEqual(
+            cursor["rank_key"],
+            article_rank_key(article_rank_score(self.article, self.as_of)),
+        )
         self.assertEqual(cursor["created_at"], self.article.created_at)
         self.assertEqual(cursor["as_of"], self.as_of)
 
