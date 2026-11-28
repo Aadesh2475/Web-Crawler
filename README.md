@@ -116,6 +116,8 @@ DB_USER=postgres
 DB_PASSWORD=your_password
 ```
 
+If you also set `DATABASE_URL`, the app will try that first. If the external connection fails, it will automatically fall back to the local `DB_HOST` / `DB_NAME` configuration.
+
 **Optional API keys** (significantly improves news coverage):
 - **NewsAPI** free key → https://newsapi.org/register
 - **Reddit API** → https://www.reddit.com/prefs/apps (create a "script" app)
@@ -177,6 +179,16 @@ Base URL: `http://localhost:5000`
 | GET | `/articles` | `?topic=ai&limit=20` | List articles for topic |
 | POST | `/query` | `{"question": "...", "top_k": 5}` | RAG: question → answer + sources |
 | POST | `/retrieve` | `{"query": "...", "top_k": 5}` | Semantic retrieval only (no LLM) |
+
+### Private Dossiers
+
+| Method | Endpoint | Body / Params | Description |
+|--------|----------|---------------|-------------|
+| GET | `/dossiers` | — | List indexed private documents |
+| POST | `/dossiers/upload` | Multipart field `file` | Index a PDF or TXT file (maximum 15 MB) |
+| POST | `/dossiers/query` | `{"question": "..."}` | Search private dossier chunks and generate an answer |
+
+Uploaded file text is stored as chunks in PostgreSQL and its embeddings in FAISS; the original PDF/TXT binary is not retained. Dossier answers are generated from retrieved chunks using the locally cached Flan-T5 model (`models.rag_generator` in `config.yaml`) and do not call Google Gemini. The model loads on the first answer request and unloads after `models.local_model_idle_seconds` without a request (300 seconds by default); its weights are read from the Hugging Face cache in local-only mode. Object storage is not required for indexing or querying, but is needed if the original files must be downloaded or reprocessed later.
 
 ### Pipeline Control
 

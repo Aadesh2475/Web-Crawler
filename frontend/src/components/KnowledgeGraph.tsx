@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { useSession } from 'next-auth/react';
 import { api } from '@/lib/api';
 import { Network, RefreshCw, ArrowLeft, ExternalLink, Building2, User, Globe2, Layers, Briefcase, Activity } from 'lucide-react';
 import dynamic from 'next/dynamic';
@@ -37,7 +38,9 @@ const TYPE_COLOR: Record<string, string> = {
 
 const TOPICS = ['', 'technology', 'geopolitics', 'finance', 'artificial intelligence', 'climate change', 'health'];
 
-export default function KnowledgeGraph() {
+export default function KnowledgeGraph({ topic = '', onScrapeEntity }: { topic?: string, onScrapeEntity?: (entity: string) => void }) {
+  const { data: session } = useSession();
+
   const containerRef = useRef<HTMLDivElement>(null);
   const fgRef = useRef<any>(null);
   
@@ -71,7 +74,12 @@ export default function KnowledgeGraph() {
   const fetchGraph = useCallback(async () => {
     setLoading(true);
     try {
+      console.log('Fetching knowledge graph with days:', days, 'focusEntity:', focusEntity || '');
       const data = await api.knowledgeGraph(days, '', focusEntity || '');
+      console.log('Knowledge graph data received:', data);
+      if (data) {
+        console.log('Nodes count:', data.nodes.length, 'Links count:', data.links.length);
+      }
       setGraphData(data);
     } catch (e) {
       console.error('Knowledge graph fetch failed:', e);
@@ -80,8 +88,9 @@ export default function KnowledgeGraph() {
     }
   }, [days, focusEntity]);
 
-  useEffect(() => { 
-    fetchGraph(); 
+  useEffect(() => {
+    console.log('KnowledgeGraph useEffect called');
+    fetchGraph();
   }, [fetchGraph]);
 
   const loadEntityDetails = async (name: string) => {
@@ -125,7 +134,7 @@ export default function KnowledgeGraph() {
         {/* Header */}
         <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ width: 36, height: 36, borderRadius: 10, background: '#0f172a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div style={{ width: 36, height: 36, borderRadius: 10, background: 'var(--bg-secondary)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <Network size={18} color="white" />
             </div>
             <div>
@@ -233,7 +242,7 @@ export default function KnowledgeGraph() {
         </div>
 
         {/* Graph Canvas */}
-        <div className="graph-container" style={{ position: 'relative', width: '100%', height: 'calc(100vh - 220px)', minHeight: 400, background: 'var(--bg-secondary, #f8fafc)', borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)' }}>
+        <div className="graph-container" style={{ position: 'relative', width: '100%', height: 'calc(100vh - 220px)', minHeight: 400, background: 'var(--bg-secondary, #111114)', borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)' }}>
           <div ref={containerRef} style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             {loading ? (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, color: 'var(--text-muted)' }}>
@@ -287,16 +296,14 @@ export default function KnowledgeGraph() {
                   }
 
                   if (globalScale > 0.6 || node.is_focus) {
-                    const isDark = typeof document !== 'undefined' && 
-                                   (document.documentElement.classList.contains('dark') || 
-                                    document.body.classList.contains('dark'));
+                    const isDark = true;
                     ctx.font = `${node.is_focus ? 'bold ' : ''}${fontSize}px Inter, sans-serif`;
                     ctx.fillStyle = node.is_focus ? (isDark ? '#ffffff' : '#000000') : (isDark ? '#e2e8f0' : '#111827');
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'middle';
                     ctx.fillText(
-                      label.length > 18 ? label.slice(0, 16) + '…' : label, 
-                      node.x, 
+                      label.length > 18 ? label.slice(0, 16) + '…' : label,
+                      node.x,
                       node.y + radius + fontSize + (node.is_focus ? 4 : 0)
                     );
                   }
@@ -351,7 +358,7 @@ export default function KnowledgeGraph() {
 
       {/* SIDE PANEL (ENTITY DETAILS) */}
       {focusEntity && (
-        <div style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', display: 'flex', flexDirection: 'column', height: '100%', maxHeight: 600 }}>
+        <div style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', display: 'flex', flexDirection: 'column', height: '100%' }}>
           {loadingDetails ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, color: 'var(--text-muted)' }}>
               <RefreshCw size={24} className="animate-spin" style={{ animation: 'spin 1s linear infinite' }} />
@@ -424,11 +431,31 @@ export default function KnowledgeGraph() {
               {/* News Feed */}
               <div style={{ padding: '16px 20px', flex: 1, overflowY: 'auto' }}>
                 <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Activity size={14} color="#475569" /> Real-time Intel (Last 7 Days)
+                  <Activity size={14} color="var(--purple)" /> Real-time Intel (Last 7 Days)
                 </h3>
                 
                 {entityDetails.news?.length === 0 ? (
-                  <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No recent news found for this entity.</p>
+                  <div style={{ textAlign: 'center', padding: '20px 0' }}>
+                    <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 16 }}>No recent news found in the local database.</p>
+                    <button 
+                      onClick={(e) => {
+                        if (!session) {
+                          alert('Please sign in to fetch intel.');
+                          return;
+                        }
+                        const btn = e.currentTarget;
+                        btn.disabled = true;
+                        btn.innerText = 'Initializing...';
+                        btn.style.opacity = '0.7';
+                        if (onScrapeEntity) {
+                          onScrapeEntity(entityDetails.entity);
+                        }
+                      }}
+                      style={{ background: 'var(--blue)', color: 'white', padding: '8px 16px', borderRadius: 8, fontSize: 12, fontWeight: 600, border: 'none', cursor: 'pointer', transition: 'all 0.2s' }}
+                    >
+                      Fetch Intel for {entityDetails.entity}
+                    </button>
+                  </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     {entityDetails.news?.map((art: any) => (
@@ -445,7 +472,7 @@ export default function KnowledgeGraph() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{art.source}</span>
                           {art.url && (
-                            <a href={art.url} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#475569', textDecoration: 'none', fontWeight: 500 }}>
+                            <a href={art.url} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--blue)', textDecoration: 'none', fontWeight: 500 }}>
                               Visit Source <ExternalLink size={10} />
                             </a>
                           )}

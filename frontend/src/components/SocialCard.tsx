@@ -62,7 +62,7 @@ export default function SocialCard({ article }: Props) {
 
       {/* Image if available */}
       {imageUrl && (
-        <div style={{ width: '100%', height: 200, overflow: 'hidden', borderBottom: '1px solid var(--border-light)' }}>
+        <div key={imageUrl} style={{ width: '100%', height: 200, overflow: 'hidden', borderBottom: '1px solid var(--border-light)' }}>
           <img 
             src={imageUrl} 
             alt="Post content" 
@@ -73,7 +73,7 @@ export default function SocialCard({ article }: Props) {
       )}
 
       {/* Content / Summary */}
-      <div style={{ padding: 16 }}>
+      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', flex: 1 }}>
         {article.title && article.title !== `Post by ${username}` && (
           <p style={{ fontSize: 14, color: 'var(--text-primary)', lineHeight: 1.6, marginBottom: 12, fontWeight: 600 }}>
             {article.title}
@@ -113,7 +113,7 @@ export default function SocialCard({ article }: Props) {
         </div>
 
         {/* Footer Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16, paddingTop: 12, borderTop: '1px solid var(--border-light)' }}>
+        <div style={{ marginTop: 'auto', display: 'flex', alignItems: 'center', gap: 16, paddingTop: 12, borderTop: '1px solid var(--border-light)' }}>
           {/* Views */}
           {(meta.views !== undefined || meta.viewCount !== undefined) && (
             <div className="stat-item" title="Views">

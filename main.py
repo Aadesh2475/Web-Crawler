@@ -71,13 +71,13 @@ def init_components(config: dict):
     vector_store = VectorStore(config)
     embedder     = EmbeddingAgent(config)
     rag          = RAGRetriever(config, embedder, vector_store, db)
-    orchestrator = PipelineOrchestrator(config, db, vector_store)
+    orchestrator = PipelineOrchestrator(config, db, vector_store, embedder)
 
     logger.info("All components ready.")
     return db, vector_store, embedder, rag, orchestrator
 
 
-# ── CLI commands ───────────────────────────────────────────────────────────────
+# ── CLI commands ──────────────────────────────────────────────────────────────
 
 def cmd_crawl(config: dict) -> None:
     """Run the full ingestion pipeline once and print a summary."""
@@ -104,7 +104,7 @@ def cmd_query(config: dict, question: str) -> None:
     db, vector_store, embedder, rag, _ = init_components(config)
     result = rag.query(question)
 
-    bar = "═" * 60
+    bar = "=" * 60
     print(f"\n{bar}")
     print(f"  Question: {question}")
     print(bar)

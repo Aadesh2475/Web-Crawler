@@ -16,7 +16,7 @@ Scheduled Jobs
 
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -59,6 +59,7 @@ class PipelineOrchestrator:
         config:       dict,
         db:           DatabaseManager,
         vector_store: VectorStore,
+        embedder: Optional[EmbeddingAgent] = None,
     ):
         self.config       = config
         self.db           = db
@@ -84,7 +85,7 @@ class PipelineOrchestrator:
         self.content_filter = ContentFilter(config)
         self.social_analyzer = SocialAnalyzer()
         self.summarizer     = Summarizer(config)
-        self.embedder       = EmbeddingAgent(config)
+        self.embedder       = embedder or EmbeddingAgent(config)
         self.keyword_ext    = KeywordExtractor(top_n=10)
         self.sentiment      = SentimentAnalyzer()
         self.deduplicator   = SemanticDeduplicator(self.embedder)
@@ -322,7 +323,7 @@ class PipelineOrchestrator:
         self._emit("status", {"message": f"Saving {len(relevant)} intelligence units to database...", "topic": topic})
         saved = self.db.save_articles(relevant)
         if saved > 0:
-            redis_client.clear_cache()
+            redis_client.bump_feed_generation(topics=[topic], global_scope=True)
         
         self._emit("status", {"message": f"Completed topic: {topic}", "topic": topic, "saved": saved})
 
@@ -333,6 +334,165 @@ class PipelineOrchestrator:
             "summarized": summarized,
             "saved":      saved,
         }
+
+    def run_targeted_ingestion(self, topic: str, user_email: str, limit: int = 30, context: str = "") -> Dict[str, Any]:
+        """
+        Execute a rate-limited ingestion pipeline for a single topic manually triggered by a user.
+        """
+        try:
+            self.scheduler.pause_job("ingestion_pipeline")
+        except Exception:
+            pass
+
+        run_id     = str(uuid.uuid4())[:8]
+        started_at = datetime.utcnow()
+        search_query = f"{topic} {context}".strip() if context else topic
+
+        logger.info(f"══ Targeted run [{run_id}] started for '{search_query}' by {user_email} ══")
+        self._emit("targeted_status", {"job_id": run_id, "message": f"Targeted pipeline initialized for '{search_query}'", "status": "started"})
+
+        totals = {
+            "run_id":              run_id,
+            "user_email":          user_email,
+            "run_type":            "manual",
+            "articles_fetched":    0,
+            "articles_cleaned":    0,
+            "articles_filtered":   0,
+            "articles_summarized": 0,
+            "articles_saved":      0,
+            "articles_embedded":   0,
+            "topic":               topic,
+            "context":             context,
+            "status":              "running",
+        }
+
+        try:
+            self._emit("targeted_status", {"job_id": run_id, "message": f"Mining sources for {search_query}..."})
+            
+            # 1. Crawl
+            from crawler.extended_crawlers import HackerNewsCrawler, ArxivCrawler, FinanceCrawler, NYTimesCrawler, GNewsCrawler, PolygonCrawler
+            from crawler.news_crawler import NewsCrawler
+            from crawler.reddit_crawler import RedditCrawler
+            from crawler.wiki_crawler import WikiCrawler
+            from crawler.social_crawler import SocialCrawler
+
+            targeted_crawlers = [
+                NewsCrawler(self.config),
+                WikiCrawler(self.config),
+                RedditCrawler(self.config),
+                HackerNewsCrawler(self.config),
+                ArxivCrawler(self.config),
+                FinanceCrawler(self.config),
+                NYTimesCrawler(self.config),
+                GNewsCrawler(self.config),
+                PolygonCrawler(self.config),
+                SocialCrawler(self.config),
+            ]
+            
+            raw: List[Dict[str, Any]] = []
+            for crawler in targeted_crawlers:
+                try:
+                    results = crawler.fetch(search_query)
+                    if results:
+                        raw.extend(results)
+                        for r in results[:2]:
+                            self._emit("targeted_mining", {
+                                "job_id": run_id,
+                                "title": r.get("title"),
+                                "source": type(crawler).__name__,
+                                "url": r.get("url")
+                            })
+                    if len(raw) >= limit * 2: # Get a bit more than limit to allow filtering
+                        break
+                except Exception as exc:
+                    logger.warning(f"[{type(crawler).__name__}] failed for '{topic}': {exc}")
+            
+            # Apply strict limit
+            raw = raw[:limit]
+            fetched = len(raw)
+            totals["articles_fetched"] = fetched
+            
+            if not raw:
+                self._emit("targeted_status", {"job_id": run_id, "message": "No intelligence found.", "status": "success"})
+                totals["status"] = "success"
+                return totals
+                
+            # 2. Clean
+            self._emit("targeted_status", {"job_id": run_id, "message": f"Cleaning {fetched} articles...", "hits": fetched})
+            cleaned_articles = self.cleaner.clean_batch(raw)
+            totals["articles_cleaned"] = len(cleaned_articles)
+
+            # 3. Filter
+            self._emit("targeted_status", {"job_id": run_id, "message": f"Filtering and scoring relevance...", "hits": fetched, "analyzed": len(cleaned_articles)})
+            scored   = self.content_filter.filter(cleaned_articles, topic)
+            relevant = [a for a in scored if a.get("is_relevant", True)]
+            
+            # 4. Deduplicate
+            relevant = self.deduplicator.deduplicate(relevant)
+            totals["articles_filtered"] = len(relevant)
+
+            # 5. Summarise
+            if relevant:
+                self._emit("targeted_status", {"job_id": run_id, "message": f"Generating AI summaries...", "hits": fetched, "analyzed": len(cleaned_articles), "fetched": len(relevant)})
+                try:
+                    self.summarizer.summarize_batch(relevant)
+                except Exception:
+                    for a in relevant:
+                        if not a.get("summary"):
+                            a["summary"] = (a.get("cleaned_content") or "")[:200] + "..."
+            totals["articles_summarized"] = sum(1 for a in relevant if a.get("summary"))
+
+            # 6. ML & Social Enrichment
+            self.keyword_ext.extract_batch(relevant)
+            self.sentiment.score_batch(relevant)
+            for art in relevant:
+                if art.get("source") in ("x", "reddit", "instagram", "facebook") or art.get("metadata", {}).get("is_social"):
+                    scores = self.social_analyzer.analyze(art)
+                    art.update({"truth_score": scores["truth"], "importance_score": scores["importance"], "attention_score": scores["attention"]})
+                else:
+                    art.update({"truth_score": 0.9, "importance_score": art.get("relevance_score", 0.7), "attention_score": 0.5})
+
+            # 7. Save
+            self._emit("targeted_status", {"job_id": run_id, "message": f"Saving intelligence units to database...", "hits": fetched, "analyzed": len(cleaned_articles), "fetched": len(relevant)})
+            saved = self.db.save_articles(relevant)
+            totals["articles_saved"] = saved
+            
+            if saved > 0:
+                redis_client.bump_feed_generation(topics=[topic], global_scope=True)
+                
+            self._emit("targeted_status", {
+                "job_id": run_id, 
+                "message": f"Targeted run complete. Saved {saved} units.", 
+                "status": "success",
+                "hits": fetched, 
+                "analyzed": len(cleaned_articles), 
+                "fetched": len(relevant),
+                "stored": saved,
+                "final": True
+            })
+            totals["status"] = "success"
+
+        except Exception as exc:
+            logger.error(f"[{run_id}] Targeted pipeline error: {exc}", exc_info=True)
+            totals["status"] = "failed"
+            totals["error_message"]  = str(exc)
+            self._emit("targeted_status", {"job_id": run_id, "message": f"Error: {exc}", "status": "failed"})
+
+        finally:
+            duration = (datetime.utcnow() - started_at).total_seconds()
+            totals["duration_seconds"] = round(duration, 2)
+            totals["started_at"]     = started_at
+            totals["completed_at"]   = datetime.utcnow()
+            
+            self.db.log_pipeline_run(totals)
+            logger.info(f"══ Targeted run [{run_id}] {totals['status'].upper()} | fetched={totals['articles_fetched']} saved={totals['articles_saved']} ══")
+
+            try:
+                self.scheduler.resume_job("ingestion_pipeline")
+            except Exception:
+                pass
+
+        return totals
 
     # ── Embedding update ──────────────────────────────────────
 
@@ -354,12 +514,27 @@ class PipelineOrchestrator:
             return 0
  
         self._emit("status", {"message": f"Generating vector embeddings for {len(articles)} units..."})
+        
+        from processing.chunker import SemanticChunker
+        chunker = SemanticChunker()
+        
         texts, ids = [], []
+        article_chunks = {}
         for art in articles:
-            text = art.summary or art.cleaned_content or ""
-            if len(text) > 50:
-                texts.append(f"{art.title or ''}: {text}")
-                ids.append(art.id)
+            content_to_chunk = art.cleaned_content or art.summary or ""
+            if not content_to_chunk.strip():
+                continue
+                
+            chunks = chunker.split_text(content_to_chunk)
+            if not chunks:
+                chunks = [content_to_chunk]
+                
+            article_chunks[art.id] = chunks
+            
+            for idx, chunk_text in enumerate(chunks):
+                chunk_id = art.id * 1000 + idx
+                texts.append(f"{art.title or ''}: {chunk_text}")
+                ids.append(chunk_id)
  
         if not texts:
             self._emit("status", {"message": "No valid content found for indexing."})
@@ -368,11 +543,11 @@ class PipelineOrchestrator:
         embeddings = self.embedder.embed_batch(texts)
         if embeddings.size > 0:
             self.vector_store.add(embeddings, ids)
-            self.db.mark_as_embedded(ids)
-            logger.info(f"Embedding update: {len(ids)} articles indexed in FAISS.")
-            self._emit("status", {"message": f"Successfully indexed {len(ids)} articles. Intelligence updated."})
+            self.db.save_article_chunks(article_chunks)
+            logger.info(f"Embedding update: {len(ids)} chunks from {len(article_chunks)} articles indexed in FAISS.")
+            self._emit("status", {"message": f"Successfully indexed {len(ids)} chunks from {len(article_chunks)} articles. Intelligence updated."})
  
-        return len(ids)
+        return len(article_chunks)
 
     # ── Cleanup ───────────────────────────────────────────────
 

@@ -17,6 +17,7 @@ class RiskDeskEngine:
         cache_key = f"risk_desk_forecast:{topic}"
 
         # Check cache unless forced refresh
+        # Check cache unless forced refresh
         if not force_refresh:
             cached = redis_client.get(cache_key)
             if cached:

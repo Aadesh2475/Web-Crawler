@@ -23,6 +23,16 @@ export interface Article {
   meta?: Record<string, any>;
 }
 
+export type FeedRefreshMode = 'default' | 'latest' | 'topic' | 'popular' | 'posts';
+
+export interface RecentFeedPage {
+  count: number;
+  articles: Article[];
+  has_more: boolean;
+  next_cursor: string | null;
+  as_of: string;
+}
+
 export interface Source {
   title: string;
   url: string;
@@ -145,28 +155,53 @@ const cache = new Map<string, { data: any; expiry: number }>();
 const CACHE_TTL = 30 * 1000; // 30 seconds (faster updates)
 
 async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
-  const isGet = !options?.method || options.method === 'GET';
-  const cacheKey = `${path}_${JSON.stringify(options?.body || {})}`;
+  const isGet    = !options?.method || options.method === 'GET';
+  const cacheKey = `${path}_${JSON.stringify(options?.body ?? {})}`;
 
+  // Return from in-memory cache if fresh
   if (isGet) {
     const cached = cache.get(cacheKey);
-    if (cached && cached.expiry > Date.now()) {
-      return cached.data as T;
-    }
+    if (cached && cached.expiry > Date.now()) return cached.data as T;
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    ...options,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      headers: { 'Content-Type': 'application/json' },
+      ...options,
+    });
+  } catch (networkErr: any) {
+    // Completely offline — Flask not running
+    throw new Error('Cannot reach API server. Make sure the backend is running: python main.py api');
+  }
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
-    throw new Error(err.message || `HTTP ${res.status}`);
+    // Try to parse JSON error body from Flask's _err() helper
+    // Flask 500s may return HTML, so we must handle that too
+    let message = `HTTP ${res.status}`;
+    try {
+      const errBody = await res.json();
+      // Flask _err() returns { status: 'error', message: '...' }
+      message = errBody.message || errBody.error || message;
+    } catch {
+      // Response was HTML (Flask default 500 page) — use status text
+      message = res.status === 500
+        ? 'Backend error (500) — check the Python server logs for details.'
+        : res.statusText || message;
+    }
+    throw new Error(message);
   }
 
-  const json = await res.json();
-  const data = json.data as T;
+  let json: any;
+  try {
+    json = await res.json();
+  } catch {
+    throw new Error('Invalid JSON response from API');
+  }
+
+  // Backend wraps all responses: { status: 'success', data: <T>, timestamp }
+  // Fall back to the raw json if no .data field (future-proofing)
+  const data = ('data' in json ? json.data : json) as T;
 
   if (isGet) {
     cache.set(cacheKey, { data, expiry: Date.now() + CACHE_TTL });
@@ -199,20 +234,21 @@ export const api = {
   topics: () =>
     apiFetch<{ topics: string[] }>('/topics'),
 
-  articles: (topic: string, limit = 20, offset = 0, fields?: string[]) => {
+  articles: (topic: string, limit = 60, offset = 0, fields?: string[]) => {
     const params = new URLSearchParams({ topic, limit: limit.toString(), offset: offset.toString() });
     if (fields) params.append('fields', fields.join(','));
     return apiFetch<{ topic: string; count: number; articles: Article[] }>(`/articles?${params.toString()}`);
   },
 
-  articlesRecent: (limit = 30, sort = 'default', topics?: string[], offset = 0, fields?: string[]) => {
-    const params = new URLSearchParams({ limit: limit.toString(), sort, offset: offset.toString() });
+  articlesRecent: (limit = 60, sort = 'default', topics?: string[], cursor?: string | null, fields?: string[]) => {
+    const params = new URLSearchParams({ limit: limit.toString(), sort });
     if (topics) topics.forEach(t => params.append('topics', t));
+    if (cursor) params.set('cursor', cursor);
     if (fields) params.append('fields', fields.join(','));
-    return apiFetch<{ count: number; articles: Article[] }>(`/articles/recent?${params.toString()}`);
+    return apiFetch<RecentFeedPage>(`/articles/recent?${params.toString()}`);
   },
 
-  articlesSocial: (limit = 24, offset = 0) => {
+  articlesSocial: (limit = 60, offset = 0) => {
     // Optimization: Request only fields needed by SocialCard
     const fields = ['id', 'url', 'title', 'summary', 'source', 'topic', 'published_at', 'keywords', 'truth_score', 'importance_score', 'attention_score', 'meta', 'author'];
     return apiFetch<{ count: number; articles: Article[] }>(
@@ -220,13 +256,28 @@ export const api = {
     );
   },
 
-  popular: (limit = 30, offset = 0) =>
+  popular: (limit = 60, offset = 0) =>
     apiFetch<{ count: number; articles: Article[] }>(
       `/articles/popular?limit=${limit}&offset=${offset}`
     ),
 
   topicsStats: () =>
     apiFetch<Record<string, number>>('/topics/stats'),
+
+  refreshFeed: async (feed: {
+    mode: FeedRefreshMode;
+    topic?: string;
+    topics?: string[];
+  }) => {
+    const result = await apiFetch<{ refreshed: boolean; mode: FeedRefreshMode }>('/feed/refresh', {
+      method: 'POST',
+      body: JSON.stringify(feed),
+    });
+    for (const key of cache.keys()) {
+      if (key.startsWith('/articles')) cache.delete(key);
+    }
+    return result;
+  },
 
   statsEntities: (days = 3) =>
     apiFetch<{ people: any[]; organizations: any[] }>(`/stats/entities?days=${days}`),
@@ -261,6 +312,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(topics ? { topics } : {}),
     }),
+
+  pipelineTargetedRun: (topic: string, context: string, userEmail: string) =>
+    apiFetch<{ message: string; topic: string; job_id?: string }>('/pipeline/targeted-run', {
+      method: 'POST',
+      body: JSON.stringify({ topic, context, user_email: userEmail }),
+    }),
+
+  pipelineHistory: (userEmail: string) =>
+    apiFetch<{ history: any[] }>(`/pipeline/history?user_email=${encodeURIComponent(userEmail)}`),
 
   pipelineEmbed: () =>
     apiFetch<{ newly_embedded: number }>('/pipeline/embed', {

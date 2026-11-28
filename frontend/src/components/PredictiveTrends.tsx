@@ -40,76 +40,70 @@ export default function PredictiveTrends() {
   }
 
   return (
-    <div className="predictive-trends-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 16 }}>
-      {predictions.map((p) => (
-        <div key={p.entity} className="prediction-card" style={{ 
-          background: 'var(--bg-secondary)', 
-          border: '1px solid var(--border)', 
-          borderRadius: 12, 
-          padding: 16,
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>{p.entity}</h3>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                <span style={{ 
-                  fontSize: 10, 
-                  fontWeight: 600, 
-                  padding: '2px 6px', 
-                  borderRadius: 4, 
-                  background: p.trend === 'UP' ? 'rgba(16, 185, 129, 0.1)' : p.trend === 'DOWN' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(107, 114, 128, 0.1)',
-                  color: p.trend === 'UP' ? '#10b981' : p.trend === 'DOWN' ? '#ef4444' : '#6b7280',
-                  textTransform: 'uppercase'
-                }}>
-                  {p.trend} TREND
-                </span>
-                <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>Confidence: {p.confidence}%</span>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
+      {predictions.map((p) => {
+        const trendColor = p.trend === 'UP' ? '#10b981' : p.trend === 'DOWN' ? '#ef4444' : '#6b7280';
+        return (
+          <div key={p.entity} style={{ 
+            display: 'grid',
+            gridTemplateColumns: '1fr auto auto auto',
+            gap: 24,
+            alignItems: 'center',
+            padding: '16px 0',
+            borderBottom: '1px solid var(--border-light)',
+          }}>
+            {/* Entity name + trend badge */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>{p.entity}</h4>
+                  <span style={{ 
+                    fontSize: 9, fontWeight: 700, padding: '2px 6px', borderRadius: 4,
+                    background: p.trend === 'UP' ? 'rgba(16,185,129,0.1)' : p.trend === 'DOWN' ? 'rgba(239,68,68,0.1)' : 'rgba(107,114,128,0.1)',
+                    color: trendColor, textTransform: 'uppercase' as const
+                  }}>
+                    {p.trend}
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                  Confidence: {p.confidence}% · Velocity {p.velocity.toFixed(1)}× avg
+                </div>
               </div>
             </div>
-            {p.trend === 'UP' ? <TrendingUp size={20} color="#10b981" /> : p.trend === 'DOWN' ? <TrendingDown size={20} color="#ef4444" /> : <Minus size={20} color="#6b7280" />}
-          </div>
 
-          <div style={{ display: 'flex', gap: 12, marginBottom: 16 }}>
-            <div style={{ flex: 1, padding: 12, background: 'var(--bg-secondary)', borderRadius: 8 }}>
-              <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 4, textTransform: 'uppercase' }}>Current Sentiment</div>
-              <div style={{ fontSize: 18, fontWeight: 700, color: p.current_sentiment > 0 ? '#10b981' : p.current_sentiment < 0 ? '#ef4444' : 'var(--text-primary)' }}>
+            {/* Current sentiment */}
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 2, textTransform: 'uppercase' as const, letterSpacing: '0.4px' }}>Current</div>
+              <div style={{ fontSize: 16, fontWeight: 700, color: p.current_sentiment > 0 ? '#10b981' : p.current_sentiment < 0 ? '#ef4444' : 'var(--text-primary)' }}>
                 {p.current_sentiment > 0 ? '+' : ''}{p.current_sentiment.toFixed(2)}
               </div>
             </div>
-            <div style={{ flex: 1, padding: 12, background: 'var(--bg-secondary)', borderRadius: 8 }}>
-              <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 4, textTransform: 'uppercase' }}>Projected (24h)</div>
-              <div style={{ fontSize: 18, fontWeight: 700, color: p.projected_sentiment > 0 ? '#10b981' : p.projected_sentiment < 0 ? '#ef4444' : 'var(--text-primary)' }}>
+
+            {/* Projected sentiment */}
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 2, textTransform: 'uppercase' as const, letterSpacing: '0.4px' }}>24h Forecast</div>
+              <div style={{ fontSize: 16, fontWeight: 700, color: p.projected_sentiment > 0 ? '#10b981' : p.projected_sentiment < 0 ? '#ef4444' : 'var(--text-primary)' }}>
                 {p.projected_sentiment > 0 ? '+' : ''}{p.projected_sentiment.toFixed(2)}
               </div>
             </div>
-          </div>
 
-          <div className="momentum-bar" style={{ height: 4, background: 'var(--border)', borderRadius: 2, position: 'relative', overflow: 'hidden' }}>
-            <div style={{ 
-              position: 'absolute',
-              left: '50%',
-              width: `${Math.abs(p.momentum * 50)}%`,
-              height: '100%',
-              background: p.momentum > 0 ? '#10b981' : '#ef4444',
-              transform: p.momentum > 0 ? 'translateX(0)' : 'translateX(-100%)',
-              transition: 'all 0.5s ease'
-            }} />
+            {/* Momentum bar */}
+            <div style={{ width: 80 }}>
+              <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 4, textTransform: 'uppercase' as const, letterSpacing: '0.4px' }}>Momentum</div>
+              <div style={{ height: 3, background: 'var(--border)', borderRadius: 2, position: 'relative', overflow: 'hidden' }}>
+                <div style={{ 
+                  position: 'absolute', left: '50%', width: `${Math.abs(p.momentum * 50)}%`, height: '100%',
+                  background: p.momentum > 0 ? '#10b981' : '#ef4444',
+                  transform: p.momentum > 0 ? 'translateX(0)' : 'translateX(-100%)',
+                }} />
+              </div>
+              <div style={{ fontSize: 10, fontWeight: 600, color: trendColor, marginTop: 3 }}>
+                {p.momentum > 0 ? '+' : ''}{p.momentum.toFixed(2)}
+              </div>
+            </div>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6 }}>
-            <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>Sentiment Momentum</span>
-            <span style={{ fontSize: 10, color: p.momentum > 0 ? '#10b981' : p.momentum < 0 ? '#ef4444' : 'var(--text-muted)', fontWeight: 600 }}>
-              {p.momentum > 0 ? '+' : ''}{p.momentum.toFixed(2)}
-            </span>
-          </div>
-
-          <div style={{ marginTop: 12, padding: '8px 12px', borderRadius: 6, border: '1px solid rgba(59, 130, 246, 0.2)', background: 'rgba(59, 130, 246, 0.05)', display: 'flex', gap: 8, alignItems: 'center' }}>
-            <Info size={12} color="#3b82f6" />
-            <span style={{ fontSize: 11, color: '#3b82f6', lineHeight: 1.2 }}>
-              Mention velocity is {p.velocity.toFixed(1)}x higher than last week average.
-            </span>
-          </div>
-        </div>
-      ))}
+        );
+      })}
       <style>{`
         .animate-pulse {
           animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;

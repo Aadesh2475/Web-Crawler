@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback, useRef } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { api, Article } from '@/lib/api';
 import ArticleCard from './ArticleCard';
 import SocialCard from './SocialCard';
@@ -66,13 +67,14 @@ function SkeletonSocialCard() {
 export default function ArticleFeed({ topic, topics }: Props) {
   const [articles, setArticles]   = useState<Article[]>([]);
   const [loading, setLoading]     = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError]         = useState<string | null>(null);
   const [offset, setOffset]       = useState(0);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [sortBy, setSortBy]       = useState<'default' | 'latest'>('default');
   const [hasMore, setHasMore]     = useState(true);
   const [showLoadMore, setShowLoadMore] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
-  const cache = useRef<Record<string, Article[]>>({});
   const feedRef = useRef<HTMLDivElement>(null);
 
   // Helper to completely deduplicate articles by ID, Title, and URL
@@ -99,27 +101,47 @@ export default function ArticleFeed({ topic, topics }: Props) {
     });
   }, []);
 
-  const load = useCallback(async (t: string | null, off: number, sort: string, append = false) => {
+  const load = useCallback(async (
+    t: string | null,
+    cursor: string | null,
+    off: number,
+    sort: string,
+    append = false,
+  ) => {
+    if (!append) {
+      setArticles([]);
+      setOffset(off);
+      setNextCursor(null);
+      setHasMore(true);
+      setShowLoadMore(false);
+    }
     setLoading(true);
     setError(null);
-    const PAGE_SIZE = append ? 24 : 72; // Pre-load 72, then fetch 24 at a time
+    const PAGE_SIZE = 60;
     
     try {
       let results: Article[] = [];
+      let moreAvailable = false;
+      let followingCursor: string | null = null;
 
       if (t === 'news' || t === null) {
         const topicsFilter = ['finance', 'geopolitics', 'politics', 'current affairs', 'climate change', 'technology'];
-        const data = await api.articlesRecent(PAGE_SIZE, sort, topicsFilter, off);
+        const data = await api.articlesRecent(PAGE_SIZE, sort, topicsFilter, cursor);
         results = data.articles || [];
+        moreAvailable = data.has_more;
+        followingCursor = data.next_cursor;
       } else if (t === 'popular') {
         const data = await api.popular(PAGE_SIZE, off);
         results = data.articles || [];
+        moreAvailable = results.length === PAGE_SIZE;
       } else if (t === 'posts') {
         const data = await api.articlesSocial(PAGE_SIZE, off);
         results = data.articles || [];
+        moreAvailable = results.length === PAGE_SIZE;
       } else {
         const data = await api.articles(t, PAGE_SIZE, off);
         results = data.articles || [];
+        moreAvailable = results.length === PAGE_SIZE;
       }
 
       if (!append) {
@@ -127,7 +149,8 @@ export default function ArticleFeed({ topic, topics }: Props) {
       } else {
         setArticles(prev => deduplicateArticles([...prev, ...results]));
       }
-      setHasMore(results.length >= PAGE_SIZE && results.length > 0);
+      setNextCursor(followingCursor);
+      setHasMore(moreAvailable && results.length > 0);
     } catch (e: unknown) {
       console.error("Load error:", e);
       setError(e instanceof Error ? e.message : 'Failed to load articles');
@@ -186,20 +209,46 @@ export default function ArticleFeed({ topic, topics }: Props) {
   // Reload when topic or sort changes
   useEffect(() => {
     if (topics.length === 0) return;
-    setArticles([]); // Clear for skeleton effect
-    setOffset(0);
-    setHasMore(true);
-    setShowLoadMore(false);
-    load(topic, 0, sortBy, false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topic, sortBy, load]); 
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void load(topic, null, 0, sortBy, false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [topic, sortBy, load, topics.length]);
 
   const handleLoadMore = () => {
     if (loading) return;
     setShowLoadMore(false); // Hide button immediately while loading
-    const currentCount = articles.length;
-    setOffset(currentCount);
-    load(topic, currentCount, sortBy, true);
+    const nextOffset = offset + 60;
+    setOffset(nextOffset);
+    load(topic, nextCursor, nextOffset, sortBy, true);
+  };
+
+  const refreshFeed = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setError(null);
+    try {
+      if (topic === 'popular' || topic === 'posts') {
+        await api.refreshFeed({ mode: topic });
+      } else if (topic && topic !== 'news') {
+        await api.refreshFeed({ mode: 'topic', topic });
+      } else {
+        await api.refreshFeed({
+          mode: sortBy,
+          topics: ['finance', 'geopolitics', 'politics', 'current affairs', 'climate change', 'technology'],
+        });
+      }
+      setOffset(0);
+      setNextCursor(null);
+      await load(topic, null, 0, sortBy, false);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Failed to refresh feed');
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const getPageTitle = () => {
@@ -221,55 +270,82 @@ export default function ArticleFeed({ topic, topics }: Props) {
       {/* Feed Header with Filter Toggle */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, borderBottom: '1px solid var(--border)', paddingBottom: 16 }}>
         <div>
-           <h2 style={{ fontSize: 18, fontWeight: 700, color: 'var(--text-primary)' }}>
-             {getPageTitle()}
-           </h2>
-           <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>
-             {getPageSubtitle()}
-           </p>
+          <h2 style={{ fontSize: 17, fontWeight: 700, letterSpacing: '-0.03em', color: 'var(--text-primary)', margin: 0 }}>
+            {getPageTitle()}
+          </h2>
+          <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
+            {getPageSubtitle()}
+          </p>
         </div>
 
-        {!topic || topic === 'news' ? (
-           <div style={{ display: 'flex', background: 'var(--bg-secondary)', padding: 3, borderRadius: 10, border: '1px solid var(--border)' }}>
-             <button 
-                onClick={() => setSortBy('default')}
-                style={{ 
-                  padding: '6px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                  border: 'none', background: sortBy === 'default' ? 'var(--bg)' : 'transparent',
-                  color: sortBy === 'default' ? 'var(--text-primary)' : 'var(--text-muted)',
-                  boxShadow: sortBy === 'default' ? '0 2px 4px rgba(0,0,0,0.05)' : 'none',
-                  transition: 'all 200ms'
-                }}
-             >
-               Default
-             </button>
-             <button 
-                onClick={() => setSortBy('latest')}
-                style={{ 
-                  padding: '6px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                  border: 'none', background: sortBy === 'latest' ? 'var(--bg)' : 'transparent',
-                  color: sortBy === 'latest' ? 'var(--text-primary)' : 'var(--text-muted)',
-                  boxShadow: sortBy === 'latest' ? '0 2px 4px rgba(0,0,0,0.05)' : 'none',
-                  transition: 'all 200ms'
-                }}
-             >
-               Latest
-             </button>
-           </div>
-        ) : null}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {(!topic || topic === 'news') && (
+            <div style={{
+              display: 'flex',
+              background: 'var(--bg-secondary)',
+              padding: 3,
+              borderRadius: 8,
+              border: '1px solid var(--border)',
+              gap: 2,
+            }}>
+              {(['default', 'latest'] as const).map(s => (
+                <button
+                  key={s}
+                  onClick={() => setSortBy(s)}
+                  style={{
+                    padding: '5px 14px', borderRadius: 6,
+                    fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                    border: 'none', fontFamily: 'inherit',
+                    background: sortBy === s ? 'var(--bg-elevated)' : 'transparent',
+                    color: sortBy === s ? 'var(--text-primary)' : 'var(--text-muted)',
+                    boxShadow: sortBy === s ? 'var(--shadow-xs)' : 'none',
+                    transition: 'background 150ms, color 150ms',
+                  }}
+                >
+                  {s.charAt(0).toUpperCase() + s.slice(1)}
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            className="btn btn-outline"
+            onClick={refreshFeed}
+            disabled={refreshing}
+            aria-label="Refresh this feed"
+            title="Refresh feed"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}
+          >
+            <RefreshCw size={14} className={refreshing ? 'animate-spin' : undefined} />
+            Refresh
+          </button>
+        </div>
       </div>
-      {/* Error */}
+      {/* Error banner */}
       {error && (
         <div style={{
-          padding: '12px 16px',
+          padding: '14px 18px',
           background: 'var(--red-bg)',
-          border: '1px solid #fca5a5',
+          border: '1px solid rgba(248,113,113,0.25)',
+          borderLeft: '3px solid var(--red)',
           borderRadius: 'var(--radius)',
           fontSize: 13,
-          color: 'var(--red)',
-          marginBottom: 12,
+          color: 'var(--text-secondary)',
+          marginBottom: 20,
+          display: 'flex',
+          alignItems: 'flex-start',
+          gap: 12,
+          animation: 'slideDown 200ms var(--ease-out)',
         }}>
-          {error}
+          <span style={{ color: 'var(--red)', fontSize: 16, flexShrink: 0, marginTop: 1 }}>⚠</span>
+          <div>
+            <p style={{ fontWeight: 600, color: 'var(--red)', margin: '0 0 3px', fontSize: 12.5 }}>
+              Failed to load articles
+            </p>
+            <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 12, fontFamily: 'Geist Mono, monospace' }}>
+              {error}
+            </p>
+          </div>
         </div>
       )}
 
@@ -328,59 +404,45 @@ export default function ArticleFeed({ topic, topics }: Props) {
           
           {!hasMore && articles.length > 0 && (
             <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)', fontSize: 13 }}>
-              You've reached the end of the feed.
+              You&apos;ve reached the end of the feed.
             </div>
           )}
         </>
       )}
 
-      {/* Back to Top Floating Arrow Button */}
+      {/* Back to Top */}
       {showBackToTop && (
         <button
           onClick={scrollToTop}
           aria-label="Scroll back to top"
           style={{
-            position: 'fixed',
-            bottom: 28,
-            right: 28,
-            width: 46,
-            height: 46,
+            position: 'fixed', bottom: 28, right: 28,
+            width: 42, height: 42,
             borderRadius: '50%',
-            background: 'var(--text-primary, #000000)',
-            color: 'var(--bg, #ffffff)',
-            border: '1px solid var(--border)',
-            boxShadow: '0 4px 16px rgba(0,0,0,0.15)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-            zIndex: 1000,
-            transition: 'all 250ms cubic-bezier(0.4, 0, 0.2, 1)',
+            background: 'var(--bg-elevated)',
+            color: 'var(--text-primary)',
+            border: '1px solid var(--border-strong)',
+            boxShadow: 'var(--shadow)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            cursor: 'pointer', zIndex: 1000,
+            transition: 'transform 200ms var(--ease-out), box-shadow 200ms var(--ease-out)',
+            animation: 'fadeInUp 200ms var(--ease-out)',
           }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.transform = 'translateY(-4px) scale(1.08)';
-            e.currentTarget.style.boxShadow = '0 6px 20px rgba(0,0,0,0.22)';
-            e.currentTarget.style.filter = 'brightness(1.1)';
+          onMouseEnter={e => {
+            e.currentTarget.style.transform = 'translateY(-3px) scale(1.08)';
+            e.currentTarget.style.boxShadow = 'var(--shadow-lg)';
           }}
-          onMouseLeave={(e) => {
+          onMouseLeave={e => {
             e.currentTarget.style.transform = 'none';
-            e.currentTarget.style.boxShadow = '0 4px 16px rgba(0,0,0,0.15)';
-            e.currentTarget.style.filter = 'none';
+            e.currentTarget.style.boxShadow = 'var(--shadow)';
           }}
+          onMouseDown={e => { e.currentTarget.style.transform = 'scale(0.97)'; }}
+          onMouseUp={e => { e.currentTarget.style.transform = 'translateY(-3px) scale(1.08)'; }}
         >
-          <svg 
-            xmlns="http://www.w3.org/2000/svg" 
-            width="20" 
-            height="20" 
-            viewBox="0 0 24 24" 
-            fill="none" 
-            stroke="currentColor" 
-            strokeWidth="3" 
-            strokeLinecap="round" 
-            strokeLinejoin="round"
-          >
-            <line x1="12" y1="19" x2="12" y2="5"></line>
-            <polyline points="5 12 12 5 19 12"></polyline>
+          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"
+            fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="12" y1="19" x2="12" y2="5" />
+            <polyline points="5 12 12 5 19 12" />
           </svg>
         </button>
       )}
