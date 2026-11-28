@@ -15,7 +15,7 @@ def test_api():
     # Start API in background
     proc = subprocess.Popen(
         [sys.executable, "main.py", "api"],
-        cwd=r"c:\Users\AADESH BHOSALE\OneDrive\Desktop\ML Model",
+        cwd=r"ML Model",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE
     )
