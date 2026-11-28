@@ -322,7 +322,7 @@ class PipelineOrchestrator:
         self._emit("status", {"message": f"Saving {len(relevant)} intelligence units to database...", "topic": topic})
         saved = self.db.save_articles(relevant)
         if saved > 0:
-            redis_client.clear_cache()
+            redis_client.bump_feed_generation(topics=[topic], global_scope=True)
         
         self._emit("status", {"message": f"Completed topic: {topic}", "topic": topic, "saved": saved})
 
@@ -457,7 +457,7 @@ class PipelineOrchestrator:
             totals["articles_saved"] = saved
             
             if saved > 0:
-                redis_client.clear_cache()
+                redis_client.bump_feed_generation(topics=[topic], global_scope=True)
                 
             self._emit("targeted_status", {
                 "job_id": run_id, 

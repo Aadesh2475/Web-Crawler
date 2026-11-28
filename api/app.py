@@ -1034,8 +1034,6 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
                 return _err("Invalid ranked-feed cursor.", 400)
         except ValueError as exc:
             return _err(str(exc), 400)
-        if cursor and ("rank_score" not in cursor or "sort_at" not in cursor):
-            return _err("Invalid ranked-feed cursor.", 400)
 
         params = query_data
         cache_scope = _feed_cache_scope(
@@ -1298,8 +1296,6 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
                 return _err("Invalid ranked-feed cursor.", 400)
         except ValueError as exc:
             return _err(str(exc), 400)
-        if cursor and ("rank_score" not in cursor or "sort_at" not in cursor):
-            return _err("Invalid ranked-feed cursor.", 400)
 
         cache_scope = _feed_cache_scope("popular", params, global_scope=True)
         cache_page = _feed_page_id(cursor_token, offset)
@@ -1360,8 +1356,6 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
                 return _err("Invalid ranked-feed cursor.", 400)
         except ValueError as exc:
             return _err(str(exc), 400)
-        if cursor and ("rank_score" not in cursor or "sort_at" not in cursor):
-            return _err("Invalid ranked-feed cursor.", 400)
 
         cache_scope = _feed_cache_scope("posts", params, global_scope=True)
         cache_page = _feed_page_id(cursor_token, offset)
