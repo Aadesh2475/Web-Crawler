@@ -23,6 +23,17 @@ export interface Article {
   meta?: Record<string, any>;
 }
 
+export type FeedRefreshMode = 'default' | 'latest' | 'topic' | 'popular' | 'posts';
+
+export interface FeedPage {
+  count: number;
+  articles: Article[];
+  has_more: boolean;
+  next_cursor: string | null;
+  as_of: string;
+}
+
+export type RecentFeedPage = FeedPage;
 export interface Source {
   title: string;
   url: string;
@@ -224,34 +235,54 @@ export const api = {
   topics: () =>
     apiFetch<{ topics: string[] }>('/topics'),
 
-  articles: (topic: string, limit = 20, offset = 0, fields?: string[]) => {
-    const params = new URLSearchParams({ topic, limit: limit.toString(), offset: offset.toString() });
+  articles: (topic: string, limit = 60, cursor?: string | null, fields?: string[]) => {
+    const params = new URLSearchParams({ topic, limit: limit.toString() });
+    if (cursor) params.set('cursor', cursor);
     if (fields) params.append('fields', fields.join(','));
-    return apiFetch<{ topic: string; count: number; articles: Article[] }>(`/articles?${params.toString()}`);
+    return apiFetch<FeedPage & { topic: string }>(`/articles?${params.toString()}`);
   },
 
-  articlesRecent: (limit = 30, sort = 'default', topics?: string[], offset = 0, fields?: string[]) => {
-    const params = new URLSearchParams({ limit: limit.toString(), sort, offset: offset.toString() });
+  articlesRecent: (limit = 60, sort = 'default', topics?: string[], cursor?: string | null, fields?: string[]) => {
+    const params = new URLSearchParams({ limit: limit.toString(), sort });
     if (topics) topics.forEach(t => params.append('topics', t));
+    if (cursor) params.set('cursor', cursor);
     if (fields) params.append('fields', fields.join(','));
-    return apiFetch<{ count: number; articles: Article[] }>(`/articles/recent?${params.toString()}`);
+    return apiFetch<RecentFeedPage>(`/articles/recent?${params.toString()}`);
   },
 
-  articlesSocial: (limit = 24, offset = 0) => {
+  articlesSocial: (limit = 60, cursor?: string | null) => {
     // Optimization: Request only fields needed by SocialCard
     const fields = ['id', 'url', 'title', 'summary', 'source', 'topic', 'published_at', 'keywords', 'truth_score', 'importance_score', 'attention_score', 'meta', 'author'];
-    return apiFetch<{ count: number; articles: Article[] }>(
-      `/articles/social?limit=${limit}&offset=${offset}&fields=${fields.join(',')}`
+    const params = new URLSearchParams({ limit: limit.toString(), fields: fields.join(',') });
+    if (cursor) params.set('cursor', cursor);
+    return apiFetch<FeedPage>(
+      `/articles/social?${params.toString()}`
     );
   },
 
-  popular: (limit = 30, offset = 0) =>
-    apiFetch<{ count: number; articles: Article[] }>(
-      `/articles/popular?limit=${limit}&offset=${offset}`
-    ),
+  popular: (limit = 60, cursor?: string | null) => {
+    const params = new URLSearchParams({ limit: limit.toString() });
+    if (cursor) params.set('cursor', cursor);
+    return apiFetch<FeedPage>(`/articles/popular?${params.toString()}`);
+  },
 
   topicsStats: () =>
     apiFetch<Record<string, number>>('/topics/stats'),
+
+  refreshFeed: async (feed: {
+    mode: FeedRefreshMode;
+    topic?: string;
+    topics?: string[];
+  }) => {
+    const result = await apiFetch<{ refreshed: boolean; mode: FeedRefreshMode }>('/feed/refresh', {
+      method: 'POST',
+      body: JSON.stringify(feed),
+    });
+    for (const key of cache.keys()) {
+      if (key.startsWith('/articles')) cache.delete(key);
+    }
+    return result;
+  },
 
   statsEntities: (days = 3) =>
     apiFetch<{ people: any[]; organizations: any[] }>(`/stats/entities?days=${days}`),

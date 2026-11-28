@@ -20,6 +20,7 @@ POST /pipeline/cleanup        → trigger outdated-article cleanup
 from datetime import datetime
 from functools import wraps
 from typing import Any
+import hashlib
 
 import queue
 import threading
@@ -59,6 +60,87 @@ def _err(message: str, status: int = 400) -> Response:
         "message":   message,
         "timestamp": datetime.utcnow().isoformat() + "Z",
     }), status
+
+
+_FEED_CARD_FIELDS = [
+    "id",
+    "url",
+    "title",
+    "source",
+    "topic",
+    "summary",
+    "relevance_score",
+    "published_at",
+    "created_at",
+    "keywords",
+    "sentiment_score",
+    "sentiment_label",
+    "truth_score",
+    "importance_score",
+    "attention_score",
+    "author",
+    "meta",
+]
+
+
+def _normalized_topics(topics: list[str] | None) -> list[str] | None:
+    if not topics:
+        return None
+    normalized = sorted({topic.strip() for topic in topics if topic.strip()})
+    return normalized or None
+
+
+def _feed_cache_scope(
+    feed: str,
+    params: dict,
+    topics: list[str] | None = None,
+    global_scope: bool = False,
+) -> str | None:
+    generation = redis_client.get_feed_generation(topics, global_scope=global_scope)
+    if generation is None:
+        return None
+    scope = json.dumps(
+        {"feed": feed, "params": params, "generation": generation},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(scope.encode("utf-8")).hexdigest()
+
+
+def _feed_page_id(cursor: str | None = None, offset: int = 0) -> str:
+    position = cursor if cursor else f"offset:{offset}"
+    return hashlib.sha256(position.encode("utf-8")).hexdigest()
+
+
+def _read_feed_cache(scope: str | None, page: str) -> dict | None:
+    if scope is None:
+        return None
+    cached = redis_client.get_feed_page(scope, page)
+    if cached is None:
+        return None
+    try:
+        value = json.loads(cached)
+        return value if isinstance(value, dict) else None
+    except (TypeError, json.JSONDecodeError) as exc:
+        logger.warning(f"Invalid cached feed payload: {exc}")
+        return None
+
+
+def _write_feed_cache(scope: str | None, page: str, value: dict, ttl: int) -> None:
+    if scope is None:
+        return
+    redis_client.set_feed_page(scope, page, json.dumps(value), ttl=ttl, max_pages=5)
+
+
+def _feed_article(article: Article, fields: list[str] | None = None) -> dict:
+    data = article.to_dict(fields=fields or _FEED_CARD_FIELDS)
+    if isinstance(data.get("meta"), dict):
+        data["meta"] = {
+            key: data["meta"][key]
+            for key in ("image_url", "image", "author", "username")
+            if key in data["meta"]
+        }
+    return data
 
 
 # ── Guard decorators ──────────────────────────────────────────────────────────
@@ -755,43 +837,107 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
     @app.route("/articles/recent", methods=["GET"])
     @_need_db
     def articles_recent():
-        """
-        Return recent articles across ALL topics.
-        Supports 7-day limit and 'Latest' vs 'Default' ranking.
-        """
+        """Return a bounded, cursor-paginated recent feed."""
         try:
-            try:
-                limit   = max(1, min(int(request.args.get("limit", 50)), 100))
-                offset  = max(0, int(request.args.get("offset", 0)))
-                days    = max(1, min(int(request.args.get("days", 7)), 30))
-            except (ValueError, TypeError):
-                limit, offset, days = 50, 0, 7
-                
+            limit = max(1, min(int(request.args.get("limit", 60)), 60))
+            offset = max(0, int(request.args.get("offset", 0)))
+            days = max(1, min(int(request.args.get("days", 4)), 30))
             sort_by = request.args.get("sort", "default").lower()
-            topic_list = request.args.getlist("topics") or None
-            fields     = request.args.get("fields", "").split(",") if request.args.get("fields") else None
+            if sort_by not in ("default", "latest"):
+                return _err("sort must be 'default' or 'latest'.", 400)
+            topic_list = _normalized_topics(request.args.getlist("topics"))
+            fields = [
+                field.strip()
+                for field in request.args.get("fields", "").split(",")
+                if field.strip()
+            ] or None
+            cursor_token = request.args.get("cursor")
+            if cursor_token and offset:
+                return _err("Use either cursor or offset pagination, not both.", 400)
 
-            # Try cache if no offset
-            cache_key = f"recent_feed_{sort_by}_{limit}_{days}_{topic_list}_{fields}"
-            if offset == 0:
-                cached = redis_client.get(cache_key)
-                if cached:
-                    try:
-                        return _ok(json.loads(cached))
-                    except Exception as e:
-                        logger.error(f"Failed to parse cached JSON: {e}")
+            query_data = {
+                "sort": sort_by,
+                "days": days,
+                "topics": topic_list,
+                "limit": limit,
+                "ranking": 2,
+                "fields": fields,
+            }
+            query_fingerprint = hashlib.sha256(
+                json.dumps(query_data, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            from utils.feed_pagination import cursor_for_article, decode_cursor
+            cursor = None
+            try:
+                if cursor_token:
+                    cursor = decode_cursor(cursor_token, query_fingerprint)
+                    if sort_by == "latest" and "sort_at" not in cursor:
+                        return _err("Invalid latest-feed cursor.", 400)
+                    if sort_by == "default" and (
+                        "rank_score" not in cursor or "sort_at" not in cursor
+                    ):
+                        return _err("Invalid default-feed cursor.", 400)
+            except ValueError as exc:
+                return _err(str(exc), 400)
 
-            rows = _db.get_recent_feed(limit=limit, days=days, sort_by=sort_by, topics=topic_list, offset=offset)
-            articles = [a.to_dict(fields=fields) for a in rows]
-            result = {"count": len(articles), "articles": articles}
+            cache_scope = _feed_cache_scope(
+                "recent",
+                query_data,
+                topics=topic_list,
+                global_scope=not topic_list,
+            )
+            cache_page = _feed_page_id(cursor_token, offset)
+            cached = _read_feed_cache(cache_scope, cache_page)
+            if cached is not None:
+                return _ok(cached)
 
-            # Cache results for 300 seconds (5 minutes) if no offset
-            if offset == 0:
-                try:
-                    redis_client.setex(cache_key, 300, json.dumps(result))
-                except Exception as cache_err:
-                    logger.warning(f"Cache write failed (non-fatal): {cache_err}")
-
+            as_of = cursor["as_of"] if cursor else datetime.utcnow()
+            if sort_by == "default":
+                rows = _db.get_ranked_feed_page(
+                    limit=limit,
+                    as_of=as_of,
+                    days=days,
+                    topics=topic_list,
+                    cursor=cursor,
+                    offset=offset,
+                )
+            elif cursor or offset == 0:
+                rows = _db.get_recent_feed_page(
+                    limit=limit,
+                    days=days,
+                    sort_by=sort_by,
+                    topics=topic_list,
+                    as_of=as_of,
+                    cursor=cursor,
+                )
+            else:
+                rows = _db.get_recent_feed(
+                    limit=limit + 1,
+                    days=days,
+                    sort_by=sort_by,
+                    topics=topic_list,
+                    offset=offset,
+                )
+            has_more = len(rows) > limit
+            page_rows = rows[:limit]
+            next_cursor = (
+                cursor_for_article(page_rows[-1], sort_by, as_of, query_fingerprint)
+                if has_more and page_rows
+                else None
+            )
+            result = {
+                "count": len(page_rows),
+                "articles": [_feed_article(article, fields) for article in page_rows],
+                "has_more": has_more,
+                "next_cursor": next_cursor,
+                "as_of": as_of.isoformat(),
+            }
+            _write_feed_cache(
+                cache_scope,
+                cache_page,
+                result,
+                ttl=30 if sort_by == "latest" else 180,
+            )
             return _ok(result)
 
         except Exception as exc:
@@ -799,6 +945,37 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
             tb = traceback.format_exc()
             logger.error(f"/articles/recent crashed: {type(exc).__name__}: {exc}\n{tb}")
             return _err(f"Articles query failed: {type(exc).__name__}: {str(exc)}", 500)
+
+    @app.route("/feed/refresh", methods=["POST"])
+    def refresh_feed_cache():
+        body = request.get_json(silent=True) or {}
+        mode = body.get("mode")
+        topics = body.get("topics")
+        topic = body.get("topic")
+
+        if mode in ("default", "latest"):
+            if topics is not None and (
+                not isinstance(topics, list)
+                or any(not isinstance(value, str) for value in topics)
+            ):
+                return _err("topics must be a list of strings.", 400)
+            normalized = _normalized_topics(topics)
+            refreshed = redis_client.bump_feed_generation(
+                topics=normalized,
+                global_scope=not normalized,
+            )
+        elif mode == "topic":
+            if not isinstance(topic, str) or not topic.strip():
+                return _err("topic is required for topic feed refresh.", 400)
+            refreshed = redis_client.bump_feed_generation(topics=[topic.strip()])
+        elif mode in ("popular", "posts"):
+            refreshed = redis_client.bump_feed_generation(global_scope=True)
+        else:
+            return _err("Unsupported feed mode.", 400)
+
+        if not refreshed:
+            return _err("Redis feed cache is unavailable.", 503)
+        return _ok({"refreshed": True, "mode": mode})
 
     @app.route("/topics/stats", methods=["GET"])
     @_need_db
@@ -822,34 +999,82 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
 
         Query params:
             topic  (optional, if not provided returns recent articles from all topics)
-            limit  (optional, 1–100, default 20)
+            limit  (optional, 1–60, default 60)
         """
         topic = request.args.get("topic", "").strip()
         
         try:
-            limit  = max(1, min(int(request.args.get("limit", 20)), 100))
+            limit  = max(1, min(int(request.args.get("limit", 60)), 60))
             offset = max(0, int(request.args.get("offset", 0)))
+            days = max(1, min(int(request.args.get("days", 4)), 30))
             fields = request.args.get("fields", "").split(",") if request.args.get("fields") else None
         except ValueError:
-            limit  = 20
+            limit  = 60
             offset = 0
+            days = 4
             fields = None
 
-        # If topic not provided, get recent articles from all topics
-        if not topic:
-            rows = _db.get_recent_feed(limit=limit, offset=offset) or []
-            return _ok({
-                "topic":    "all",
-                "count":    len(rows),
-                "articles": [a.to_dict(fields=fields) for a in rows],
-            })
-        
-        rows = _db.get_articles_by_topic(topic, limit=limit, offset=offset)
-        return _ok({
-            "topic":    topic,
-            "count":    len(rows),
-            "articles": [a.to_dict(fields=fields) for a in rows],
-        })
+        cursor_token = request.args.get("cursor")
+        if cursor_token and offset:
+            return _err("Use either cursor or offset pagination, not both.", 400)
+        query_data = {
+            "topic": topic or None,
+            "limit": limit,
+            "days": days,
+            "fields": fields,
+            "ranking": 2,
+        }
+        query_fingerprint = hashlib.sha256(
+            json.dumps(query_data, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        from utils.feed_pagination import cursor_for_article, decode_cursor
+        try:
+            cursor = decode_cursor(cursor_token, query_fingerprint) if cursor_token else None
+            if cursor and ("rank_score" not in cursor or "sort_at" not in cursor):
+                return _err("Invalid ranked-feed cursor.", 400)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        if cursor and ("rank_score" not in cursor or "sort_at" not in cursor):
+            return _err("Invalid ranked-feed cursor.", 400)
+
+        params = query_data
+        cache_scope = _feed_cache_scope(
+            "topic" if topic else "topic:all",
+            params,
+            topics=[topic] if topic else None,
+            global_scope=not topic,
+        )
+        cache_page = _feed_page_id(cursor_token, offset)
+        cached = _read_feed_cache(cache_scope, cache_page)
+        if cached is not None:
+            return _ok(cached)
+
+        as_of = cursor["as_of"] if cursor else datetime.utcnow()
+        rows = _db.get_ranked_feed_page(
+            limit=limit,
+            as_of=as_of,
+            days=days,
+            topic=topic or None,
+            cursor=cursor,
+            offset=offset,
+        )
+        has_more = len(rows) > limit
+        page_rows = rows[:limit]
+        next_cursor = (
+            cursor_for_article(page_rows[-1], "default", as_of, query_fingerprint)
+            if has_more and page_rows
+            else None
+        )
+        result = {
+            "topic": topic or "all",
+            "count": len(page_rows),
+            "articles": [_feed_article(a, fields) for a in page_rows],
+            "has_more": has_more,
+            "next_cursor": next_cursor,
+            "as_of": as_of.isoformat(),
+        }
+        _write_feed_cache(cache_scope, cache_page, result, ttl=180)
+        return _ok(result)
 
     # ── RAG querying ──────────────────────────────────────────
 
@@ -1048,78 +1273,126 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
     @_need_db
     def articles_popular():
         """
-        Return top articles globally sorted by a combined algorithm of:
-        - Importance (relevance_score)
-        - Engagement (metadata)
-        - Freshness (time decay)
+        Return the highest-ranked articles from a bounded recent candidate set.
         """
-        from sqlalchemy import func
-        from storage.db import Article
-        from datetime import datetime
         try:
-            limit  = max(1, min(int(request.args.get("limit", 30)), 100))
+            limit  = max(1, min(int(request.args.get("limit", 60)), 60))
             offset = max(0, int(request.args.get("offset", 0)))
             fields = request.args.get("fields", "").split(",") if request.args.get("fields") else None
         except ValueError:
-            limit  = 30
+            limit  = 60
             offset = 0
             fields = None
-            
-        with _db.SessionFactory() as session:
-            # Pull a wide net of recent relevant articles
-            rows = session.query(Article).filter(
-                Article.is_relevant == True,
-                Article.is_outdated == False
-            ).order_by(Article.created_at.desc()).limit(300).all()
 
-        def calc_popularity(a: Article) -> float:
-            # Base importance (0 to 1.0) scaled up - give more weight to relevance
-            score = float(a.relevance_score or 0.5) * 40.0
-            
-            # Sentiment intensity (absolute value = polarization/engagement)
-            if a.sentiment_score:
-                score += abs(a.sentiment_score) * 15.0
-                
-            # Attention bonus: Extract engagement from metadata
-            if isinstance(a.meta, dict):
-                points = int(a.meta.get("points") or a.meta.get("upvotes") or a.meta.get("score") or 0)
-                comments = int(a.meta.get("num_comments") or 0)
-                attention = (points * 0.1) + (comments * 2.0)
-                score += min(100.0, attention)
-                
-            # Time Decay: Use created_at (discovery time) to prioritize fresh mining results
-            # Older articles decay but stay relevant if their scores are high enough
-            ref_time = a.created_at
-            hours_since = (datetime.utcnow() - ref_time).total_seconds() / 3600
-            decay = 1.0 / (1.0 + (hours_since * 0.1)) # Faster decay for discovery (importance of "now")
-            
-            return score * decay
-        # Sort by the new custom algorithm and slice with offset support
-        rows.sort(key=calc_popularity, reverse=True)
-        top_rows = rows[offset : offset + limit]
+        cursor_token = request.args.get("cursor")
+        if cursor_token and offset:
+            return _err("Use either cursor or offset pagination, not both.", 400)
+        params = {"limit": limit, "fields": fields, "ranking": 2}
+        fingerprint = hashlib.sha256(
+            json.dumps(params, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        from utils.feed_pagination import cursor_for_article, decode_cursor
+        try:
+            cursor = decode_cursor(cursor_token, fingerprint) if cursor_token else None
+            if cursor and ("rank_score" not in cursor or "sort_at" not in cursor):
+                return _err("Invalid ranked-feed cursor.", 400)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        if cursor and ("rank_score" not in cursor or "sort_at" not in cursor):
+            return _err("Invalid ranked-feed cursor.", 400)
 
-        return _ok({"count": len(top_rows), "articles": [a.to_dict(fields=fields) for a in top_rows]})
+        cache_scope = _feed_cache_scope("popular", params, global_scope=True)
+        cache_page = _feed_page_id(cursor_token, offset)
+        cached = _read_feed_cache(cache_scope, cache_page)
+        if cached is not None:
+            return _ok(cached)
+
+        as_of = cursor["as_of"] if cursor else datetime.utcnow()
+        rows = _db.get_ranked_feed_page(
+            limit=limit,
+            as_of=as_of,
+            candidate_limit=300,
+            cursor=cursor,
+            offset=offset,
+        )
+        has_more = len(rows) > limit
+        page_rows = rows[:limit]
+        next_cursor = (
+            cursor_for_article(page_rows[-1], "default", as_of, fingerprint)
+            if has_more and page_rows
+            else None
+        )
+
+        result = {
+            "count": len(page_rows),
+            "articles": [_feed_article(a, fields) for a in page_rows],
+            "has_more": has_more,
+            "next_cursor": next_cursor,
+            "as_of": as_of.isoformat(),
+        }
+        _write_feed_cache(cache_scope, cache_page, result, ttl=300)
+        return _ok(result)
 
     @app.route("/articles/social", methods=["GET"])
     @_need_db
     def articles_social():
-        """Retrieve social media posts across all platforms."""
+        """Retrieve ranked social media posts across all platforms."""
         try:
-            limit  = max(1, min(int(request.args.get("limit", 24)), 100))
+            limit  = max(1, min(int(request.args.get("limit", 60)), 60))
             offset = max(0, int(request.args.get("offset", 0)))
             fields = request.args.get("fields", "").split(",") if request.args.get("fields") else None
         except ValueError:
-            limit  = 24
+            limit  = 60
             offset = 0
             fields = None
-            
-        with _db.SessionFactory() as session:
-            rows = session.query(Article).filter(
-                Article.source.in_(["x", "reddit", "instagram", "facebook", "tweet"]),
-                Article.is_relevant == True
-            ).order_by(Article.created_at.desc()).offset(offset).limit(limit).all()
 
-        return _ok({"count": len(rows), "articles": [a.to_dict(fields=fields) for a in rows]})
+        cursor_token = request.args.get("cursor")
+        if cursor_token and offset:
+            return _err("Use either cursor or offset pagination, not both.", 400)
+        params = {"limit": limit, "fields": fields, "ranking": 2}
+        fingerprint = hashlib.sha256(
+            json.dumps(params, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        from utils.feed_pagination import cursor_for_article, decode_cursor
+        try:
+            cursor = decode_cursor(cursor_token, fingerprint) if cursor_token else None
+            if cursor and ("rank_score" not in cursor or "sort_at" not in cursor):
+                return _err("Invalid ranked-feed cursor.", 400)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        if cursor and ("rank_score" not in cursor or "sort_at" not in cursor):
+            return _err("Invalid ranked-feed cursor.", 400)
+
+        cache_scope = _feed_cache_scope("posts", params, global_scope=True)
+        cache_page = _feed_page_id(cursor_token, offset)
+        cached = _read_feed_cache(cache_scope, cache_page)
+        if cached is not None:
+            return _ok(cached)
+
+        as_of = cursor["as_of"] if cursor else datetime.utcnow()
+        rows = _db.get_ranked_feed_page(
+            limit=limit,
+            as_of=as_of,
+            sources=["x", "reddit", "instagram", "facebook", "tweet"],
+            cursor=cursor,
+            offset=offset,
+        )
+        has_more = len(rows) > limit
+        page_rows = rows[:limit]
+        next_cursor = (
+            cursor_for_article(page_rows[-1], "default", as_of, fingerprint)
+            if has_more and page_rows
+            else None
+        )
+        result = {
+            "count": len(page_rows),
+            "articles": [_feed_article(a, fields) for a in page_rows],
+            "has_more": has_more,
+            "next_cursor": next_cursor,
+            "as_of": as_of.isoformat(),
+        }
+        _write_feed_cache(cache_scope, cache_page, result, ttl=120)
+        return _ok(result)
 
     @app.route("/articles/export", methods=["GET"])
     @_need_db
