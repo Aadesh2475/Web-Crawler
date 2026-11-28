@@ -245,9 +245,10 @@ class DatabaseManager:
                 
                 from sqlalchemy import func
                 clean_title = title.lower().strip()
-                existing = session.query(Article.id).filter(
-                    (Article.url_hash == url_hash) | (func.lower(Article.title) == clean_title)
-                ).first()
+                duplicate_filter = Article.url_hash == url_hash
+                if art.get("source") != "dossier":
+                    duplicate_filter |= func.lower(Article.title) == clean_title
+                existing = session.query(Article.id).filter(duplicate_filter).first()
                 
                 if existing:
                     continue   # Duplicate — skip
@@ -347,6 +348,8 @@ class DatabaseManager:
 
     def get_articles_by_ids(self, ids: List[int]) -> List[Article]:
         """Bulk-fetch articles by primary key list."""
+        if not ids:
+            return []
         with self.SessionFactory() as session:
             return (
                 session.query(Article)
@@ -354,19 +357,46 @@ class DatabaseManager:
                 .all()
             )
 
+    def get_embedded_article_ids_by_source(self, source: str) -> List[int]:
+        """Return IDs for embedded articles from one source."""
+        with self.SessionFactory() as session:
+            return [
+                article_id
+                for (article_id,) in session.query(Article.id).filter(
+                    Article.source == source,
+                    Article.is_embedded == True,  # noqa: E712
+                    Article.is_outdated == False,  # noqa: E712
+                ).all()
+            ]
+
     def get_articles_by_topic(
-        self, topic: str, limit: int = 50, offset: int = 0
+        self,
+        topic: str,
+        limit: int = 50,
+        offset: int = 0,
+        days: Optional[int] = None,
+        as_of: Optional[datetime] = None,
     ) -> List[Article]:
         """Return the most-recent relevant articles for a topic."""
+        from sqlalchemy import func
+
         with self.SessionFactory() as session:
-            return (
-                session.query(Article)
-                .filter(Article.topic == topic, Article.is_relevant == True)   # noqa: E712
-                .order_by(Article.created_at.desc(), Article.id.desc())
-                .limit(limit)
-                .offset(offset)
-                .all()
+            query = session.query(Article).filter(
+                Article.topic == topic,
+                Article.is_relevant == True,  # noqa: E712
             )
+            if days is not None:
+                as_of = as_of or datetime.utcnow()
+                published_or_discovered = func.coalesce(Article.published_at, Article.created_at)
+                query = query.filter(
+                    Article.is_outdated == False,  # noqa: E712
+                    Article.created_at <= as_of,
+                    published_or_discovered >= as_of - timedelta(days=days),
+                    published_or_discovered <= as_of,
+                )
+            return query.order_by(
+                Article.created_at.desc(), Article.id.desc()
+            ).limit(limit).offset(offset).all()
 
     def get_recent_feed(
         self, limit: int = 50, days: int = 7, sort_by: str = "default", topics: List[str] = None, offset: int = 0
@@ -427,6 +457,165 @@ class DatabaseManager:
             
             # EXECUTE and return the query
             return query.limit(limit).offset(offset).all()
+
+    def get_ranked_feed_page(
+        self,
+        limit: int,
+        as_of: datetime,
+        days: Optional[int] = None,
+        topics: Optional[List[str]] = None,
+        topic: Optional[str] = None,
+        sources: Optional[List[str]] = None,
+        candidate_limit: Optional[int] = None,
+        cursor: Optional[Dict[str, Any]] = None,
+        offset: int = 0,
+    ) -> List[Article]:
+        """Return a stable keyset page ordered by the shared feed-ranking score."""
+        from sqlalchemy import and_, func, or_
+        from utils.feed_ranking import article_rank_expression
+
+        effective_at = func.coalesce(Article.published_at, Article.created_at)
+        rank_score = article_rank_expression(Article, as_of)
+        filters = [
+            Article.is_relevant == True,  # noqa: E712
+            Article.is_outdated == False,  # noqa: E712
+            Article.created_at <= as_of,
+        ]
+        if days is not None:
+            filters.extend([
+                effective_at >= as_of - timedelta(days=days),
+                effective_at <= as_of,
+            ])
+        if topics:
+            filters.append(Article.topic.in_(topics))
+        if topic:
+            filters.append(Article.topic == topic)
+        if sources:
+            filters.append(Article.source.in_(sources))
+
+        with self.SessionFactory() as session:
+            query = session.query(
+                Article,
+                rank_score.label("feed_rank_score"),
+                effective_at.label("feed_sort_at"),
+            ).filter(*filters)
+            if candidate_limit:
+                candidate_ids = (
+                    session.query(Article.id)
+                    .filter(*filters)
+                    .order_by(Article.created_at.desc(), Article.id.desc())
+                    .limit(candidate_limit)
+                    .subquery()
+                )
+                query = query.filter(Article.id.in_(candidate_ids))
+
+            if cursor:
+                cursor_score = cursor["rank_score"]
+                cursor_sort_at = cursor["sort_at"]
+                cursor_created_at = cursor["created_at"]
+                cursor_id = cursor["id"]
+                query = query.filter(
+                    or_(
+                        rank_score < cursor_score,
+                        and_(
+                            rank_score == cursor_score,
+                            effective_at < cursor_sort_at,
+                        ),
+                        and_(
+                            rank_score == cursor_score,
+                            effective_at == cursor_sort_at,
+                            Article.created_at < cursor_created_at,
+                        ),
+                        and_(
+                            rank_score == cursor_score,
+                            effective_at == cursor_sort_at,
+                            Article.created_at == cursor_created_at,
+                            Article.id < cursor_id,
+                        ),
+                    )
+                )
+
+            rows = (
+                query.order_by(
+                    rank_score.desc(),
+                    effective_at.desc(),
+                    Article.created_at.desc(),
+                    Article.id.desc(),
+                )
+                .offset(offset)
+                .limit(limit + 1)
+                .all()
+            )
+            articles = []
+            for article, score, _sort_at in rows:
+                article._feed_rank_score = float(score)
+                articles.append(article)
+            return articles
+
+    def get_recent_feed_page(
+        self,
+        limit: int,
+        days: int,
+        sort_by: str,
+        topics: Optional[List[str]],
+        as_of: datetime,
+        cursor: Optional[Dict[str, Any]] = None,
+    ) -> List[Article]:
+        """Return one stable keyset-paginated page for the recent feed."""
+        from sqlalchemy import and_, func, or_
+
+        if sort_by not in ("default", "latest"):
+            raise ValueError("Unsupported feed sort.")
+
+        if sort_by == "default":
+            return self.get_ranked_feed_page(
+                limit=limit,
+                as_of=as_of,
+                days=days,
+                topics=topics,
+                cursor=cursor,
+            )
+
+        cutoff_24h = as_of - timedelta(hours=24)
+        with self.SessionFactory() as session:
+            query = session.query(Article).filter(
+                Article.is_relevant == True,  # noqa: E712
+                Article.is_outdated == False,  # noqa: E712
+                Article.created_at <= as_of,
+            )
+            if topics:
+                query = query.filter(Article.topic.in_(topics))
+
+            sort_at = func.coalesce(Article.published_at, Article.created_at)
+            query = query.filter(
+                sort_at >= cutoff_24h,
+                sort_at <= as_of,
+            )
+            if cursor:
+                cursor_sort_at = cursor["sort_at"]
+                cursor_created_at = cursor["created_at"]
+                cursor_id = cursor["id"]
+                query = query.filter(
+                    or_(
+                        sort_at < cursor_sort_at,
+                        and_(
+                            sort_at == cursor_sort_at,
+                            Article.created_at < cursor_created_at,
+                        ),
+                        and_(
+                            sort_at == cursor_sort_at,
+                            Article.created_at == cursor_created_at,
+                            Article.id < cursor_id,
+                        ),
+                    )
+                )
+            query = query.order_by(
+                sort_at.desc(),
+                Article.created_at.desc(),
+                Article.id.desc(),
+            )
+
+            return query.limit(limit + 1).all()
 
     def get_recent_relevant_articles(
         self, limit: int = 1000, sources: Optional[List[str]] = None, topics: Optional[List[str]] = None

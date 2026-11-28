@@ -8,6 +8,8 @@ GET  /status                  → scheduler + DB + FAISS stats
 GET  /topics                  → list configured topics
 GET  /stats                   → DB aggregate counts
 GET  /articles?topic=&limit=  → list articles for a topic
+GET  /articles/recent         → cursor-paginated cached home feed
+POST /feed/refresh            → refresh one feed cache scope
 
 POST /query                   → RAG: question → grounded answer + sources
 POST /retrieve                → semantic retrieval only (no LLM)
@@ -42,6 +44,26 @@ _risk_desk_engine = None
 _podcast_engine   = None
 _dossier_engine   = None
 _event_queue  = queue.Queue(maxsize=100) # For real-time SSE
+
+_FEED_CARD_FIELDS = [
+    "id",
+    "url",
+    "title",
+    "source",
+    "topic",
+    "summary",
+    "relevance_score",
+    "published_at",
+    "created_at",
+    "keywords",
+    "sentiment_score",
+    "sentiment_label",
+    "truth_score",
+    "importance_score",
+    "attention_score",
+    "author",
+    "meta",
+]
 
 
 # ── Response helpers ──────────────────────────────────────────────────────────
@@ -229,10 +251,11 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
         jobs = []
         if _orchestrator:
             for job in _orchestrator.scheduler.get_jobs():
+                next_run = getattr(job, "next_run_time", None)
                 jobs.append({
                     "id": job.id,
                     "name": job.name,
-                    "next_run": job.next_run_time.isoformat() if job.next_run_time else None
+                    "next_run": next_run.isoformat() if next_run else None
                 })
                 
         return _ok({
@@ -1559,14 +1582,22 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
                 
                 files = {}
                 for art in dossier_articles:
-                    fname = art.meta.get("filename", "Unknown") if isinstance(art.meta, dict) else "Unknown"
-                    if fname not in files:
-                        files[fname] = {
+                    meta = art.meta if isinstance(art.meta, dict) else {}
+                    fname = meta.get("filename", "Unknown")
+                    upload_id = meta.get("upload_id", fname)
+                    if upload_id not in files:
+                        files[upload_id] = {
+                            "id": upload_id,
                             "filename": fname,
                             "chunks": 0,
                             "uploaded_at": art.created_at.isoformat() + "Z" if art.created_at else None
                         }
-                    files[fname]["chunks"] += 1
+                    files[upload_id]["chunks"] += 1
+                    if art.created_at and (
+                        not files[upload_id]["uploaded_at"]
+                        or art.created_at.isoformat() + "Z" < files[upload_id]["uploaded_at"]
+                    ):
+                        files[upload_id]["uploaded_at"] = art.created_at.isoformat() + "Z"
                 
                 return _ok({"dossiers": list(files.values())})
         except Exception as e:
@@ -1583,11 +1614,19 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
         file = request.files["file"]
         if file.filename == "":
             return _err("No selected file.", 400)
+        if request.content_length and request.content_length > 16 * 1024 * 1024:
+            return _err("File is too large. Maximum upload size is 15 MB.", 413)
             
         try:
-            file_bytes = file.read()
+            file_bytes = file.stream.read(15 * 1024 * 1024 + 1)
+            if len(file_bytes) > 15 * 1024 * 1024:
+                return _err("File is too large. Maximum upload size is 15 MB.", 413)
             filename = file.filename
             mime_type = file.mimetype or "application/octet-stream"
+            if not filename.lower().endswith((".pdf", ".txt")):
+                return _err("Only PDF and TXT documents are supported.", 415)
+            if not file_bytes:
+                return _err("The selected file is empty.", 400)
             
             result = _dossier_engine.index_dossier(
                 file_bytes=file_bytes,
@@ -1597,6 +1636,9 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
                 vector_store=_rag.vector_store
             )
             return _ok(result)
+        except ValueError as e:
+            logger.warning(f"Invalid dossier upload: {e}")
+            return _err(str(e), 400)
         except Exception as e:
             logger.error(f"Dossier upload failed: {e}")
             return _err(f"Indexing failed: {str(e)}", 500)
@@ -1615,7 +1657,8 @@ def create_app(config: dict, orchestrator, rag, db) -> Flask:
             result = _dossier_engine.query_dossiers(
                 question=question,
                 embedder=_rag.embedder,
-                vector_store=_rag.vector_store
+                vector_store=_rag.vector_store,
+                answer_generator=_rag.generate_local_answer,
             )
             return _ok(result)
         except Exception as e:

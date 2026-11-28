@@ -4,19 +4,18 @@ Features:
 - PDF / TXT parsing.
 - Overlapping sliding-window chunking.
 - Real-time DB saving & vector storage indexing.
-- Gemini-powered premium RAG canvas.
+- Local-model retrieval-augmented dossier answers.
 """
 
 import io
-import math
+import uuid
 from datetime import datetime
-from typing import List, Dict, Any, Optional
+from typing import Callable, List, Dict, Any
 from pypdf import PdfReader
 
 from storage.db import DatabaseManager, Article, url_to_hash
 from embedding.embedder import EmbeddingAgent
 from storage.vector_store import VectorStore
-from rag.gemini_client import GeminiClient
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -24,7 +23,6 @@ logger = get_logger(__name__)
 class DossierEngine:
     def __init__(self, db: DatabaseManager):
         self.db = db
-        self.gemini = GeminiClient()
 
     def parse_pdf(self, file_bytes: bytes) -> str:
         """Extract plain text from a raw PDF byte stream."""
@@ -99,10 +97,11 @@ class DossierEngine:
 
         articles_to_save = []
         timestamp = datetime.utcnow()
+        upload_id = str(uuid.uuid4())
         
         # 3. Create articles records with 'dossier' source
         for idx, chunk in enumerate(chunks):
-            unique_url = f"dossier://{filename}/{idx}_{math.floor(timestamp.timestamp())}"
+            unique_url = f"dossier://{upload_id}/{idx}"
             articles_to_save.append({
                 "url": unique_url,
                 "title": f"{filename} [Part {idx + 1}/{len(chunks)}]",
@@ -116,6 +115,7 @@ class DossierEngine:
                 "published_at": timestamp,
                 "metadata": {
                     "filename": filename,
+                    "upload_id": upload_id,
                     "chunk_index": idx,
                     "total_chunks": len(chunks)
                 },
@@ -161,19 +161,47 @@ class DossierEngine:
         question: str,
         embedder: EmbeddingAgent,
         vector_store: VectorStore,
+        answer_generator: Callable[[str, str], str],
         private_only = True
     ) -> Dict[str, Any]:
         """
         Query private dossiers specifically using RAG.
         If private_only=False, merges dossiers with crawled news.
         """
-        # 1. Embed question
+        # Restrict the shared news-and-dossier index before ranking so news
+        # results cannot crowd private document chunks out of the result set.
+        dossier_ids = self.db.get_embedded_article_ids_by_source("dossier") if private_only else None
+        if private_only and not dossier_ids:
+            return {
+                "answer": "No indexed private dossiers are available yet. Upload a PDF or TXT document first.",
+                "sources": []
+            }
+
+        if private_only:
+            missing_ids = vector_store.missing_ids(dossier_ids)
+            if missing_ids:
+                missing_articles = self.db.get_articles_by_ids(missing_ids)
+                articles_to_embed = [
+                    article for article in missing_articles
+                    if article.raw_content and article.raw_content.strip()
+                ]
+                if articles_to_embed:
+                    embeddings = embedder.embed_batch(
+                        [article.raw_content for article in articles_to_embed]
+                    )
+                    article_ids = [article.id for article in articles_to_embed]
+                    vector_store.add(embeddings, article_ids)
+                    logger.info(
+                        "Rebuilt %d missing dossier vectors from PostgreSQL.",
+                        len(article_ids),
+                    )
+
+        # 1. Embed the question and search the shared index
         query_vec = embedder.embed(question)
         if query_vec is None:
             return {"answer": "Error: Could not embed search query.", "sources": []}
 
-        # 2. Search FAISS for hits
-        hits = vector_store.search(query_vec, top_k=15)
+        hits = vector_store.search(query_vec, top_k=15, allowed_ids=dossier_ids)
         if not hits:
             return {
                 "answer": "No matching concepts or topics found in your private dossiers.",
@@ -208,7 +236,7 @@ class DossierEngine:
         docs.sort(key=lambda d: d["similarity_score"], reverse=True)
         top_docs = docs[:6]
 
-        # 6. Construct Context for Gemini
+        # 6. Construct context from the retrieved dossier chunks
         context_parts = []
         sources = []
         for i, doc in enumerate(top_docs, start=1):
@@ -226,21 +254,8 @@ class DossierEngine:
 
         context = "\n\n=== SEGMENT ===\n".join(context_parts)
 
-        # 7. Ask Gemini
-        prompt = (
-            f"You are the Advanced Intelligence Analyst Assistant at the Predictive Risk Desk.\n"
-            f"Analyze the private uploaded dossier segments provided below and answer the question "
-            f"based strictly on this information.\n\n"
-            f"Provided Dossier Information:\n"
-            f"=================================\n"
-            f"{context}\n"
-            f"=================================\n\n"
-            f"User Question: {question}\n\n"
-            f"Draft a meticulous, highly detailed executive analysis. Use numbered footnotes or square bracket references "
-            f"(e.g. [1]) when citing specific statements from the sources. Highlight critical risk profiles and market hedging takeaways."
-        )
-
-        answer = self.gemini.ask(prompt)
+        # 7. Generate locally; dossier text is never sent to an external API.
+        answer = answer_generator(question, context)
         
         return {
             "answer": answer,

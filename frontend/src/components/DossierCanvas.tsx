@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   UploadCloud,
   FileText,
@@ -9,7 +9,6 @@ import {
   Sparkles,
   Clock,
   Database,
-  Search,
   FileCheck,
   AlertCircle,
   Download,
@@ -20,17 +19,23 @@ import {
 import { api } from '@/lib/api';
 
 interface Dossier {
+  id?: string;
   filename: string;
   chunks: number;
   uploaded_at: string;
 }
 
+const MAX_FILE_SIZE = 15 * 1024 * 1024;
+
 export default function DossierCanvas() {
   const [dossiers, setDossiers] = useState<Dossier[]>([]);
   const [loadingList, setLoadingList] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [draggingFile, setDraggingFile] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Chat/Query state
   const [question, setQuestion] = useState('');
@@ -64,8 +69,9 @@ export default function DossierCanvas() {
     try {
       const res = await api.dossiers();
       setDossiers(res.dossiers || []);
+      setListError(null);
     } catch (err) {
-      console.error('Failed to load dossiers list:', err);
+      setListError(err instanceof Error ? err.message : 'Failed to load indexed documents.');
     } finally {
       setLoadingList(false);
     }
@@ -75,22 +81,32 @@ export default function DossierCanvas() {
     fetchDossiers();
   }, []);
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const file = files[0];
+  const handleFileUpload = async (file?: File) => {
+    if (!file) return;
 
-    // Reset banners
     setUploadError(null);
     setUploadSuccess(null);
+    if (!file.name.toLowerCase().endsWith('.pdf') && !file.name.toLowerCase().endsWith('.txt')) {
+      setUploadError('Choose a PDF or TXT document.');
+      return;
+    }
+    if (file.size === 0) {
+      setUploadError('The selected file is empty.');
+      return;
+    }
+    if (file.size > MAX_FILE_SIZE) {
+      setUploadError('The selected file is larger than 15 MB.');
+      return;
+    }
+
     setUploading(true);
 
     try {
       await api.dossiersUpload(file);
-      setUploadSuccess(`Dossier "${file.name}" uploaded and indexed successfully into vector space!`);
-      fetchDossiers();
-    } catch (err: any) {
-      setUploadError(err.message || 'Failed to parse and embed document. Please verify the file is readable.');
+      setUploadSuccess(`"${file.name}" was uploaded and indexed.`);
+      await fetchDossiers();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Failed to parse and index the document.');
     } finally {
       setUploading(false);
     }
@@ -113,10 +129,10 @@ export default function DossierCanvas() {
         text: res.answer,
         sources: res.sources
       }]);
-    } catch (err: any) {
+    } catch (err) {
       setConversation(prev => [...prev, {
         type: 'assistant',
-        text: `Error: Failed to query intelligence engine (${err.message || 'Connection lost'}).`
+        text: `Error: Failed to query intelligence engine (${err instanceof Error ? err.message : 'Connection lost'}).`
       }]);
     } finally {
       setQuerying(false);
@@ -191,21 +207,32 @@ export default function DossierCanvas() {
             alignItems: 'center',
             justifyContent: 'center',
             height: 110,
-            border: '1px dashed var(--border-strong)',
+            border: `1px dashed ${draggingFile ? 'var(--accent)' : 'var(--border-strong)'}`,
             borderRadius: 'var(--radius-lg)',
             cursor: uploading ? 'not-allowed' : 'pointer',
             transition: 'border-color 200ms, background 200ms',
-            background: 'var(--bg-tertiary)',
+            background: draggingFile ? 'var(--accent-dim)' : 'var(--bg-tertiary)',
           }}
           onDragOver={e => e.preventDefault()}
-          onDrop={e => e.preventDefault()}
+          onDragEnter={e => { e.preventDefault(); setDraggingFile(true); }}
+          onDragLeave={e => { e.preventDefault(); setDraggingFile(false); }}
+          onDrop={e => {
+            e.preventDefault();
+            setDraggingFile(false);
+            void handleFileUpload(e.dataTransfer.files[0]);
+          }}
           >
             <input
+              ref={fileInputRef}
               type="file"
               accept=".txt,.pdf"
-              onChange={handleFileUpload}
+              onChange={e => {
+                void handleFileUpload(e.currentTarget.files?.[0]);
+                e.currentTarget.value = '';
+              }}
               disabled={uploading}
-              style={{ display: 'none' }}
+              aria-label="Choose a PDF or TXT document"
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, cursor: uploading ? 'not-allowed' : 'pointer' }}
             />
             {uploading ? (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
@@ -223,6 +250,16 @@ export default function DossierCanvas() {
             )}
           </label>
         </div>
+
+        {listError && (
+          <div role="alert" style={{
+            display: 'flex', gap: 8, padding: 10, background: 'rgba(239, 68, 68, 0.08)',
+            border: '1px solid rgba(239, 68, 68, 0.2)', borderRadius: 8, color: '#f87171', fontSize: 11
+          }}>
+            <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>Could not load indexed documents: {listError}</span>
+          </div>
+        )}
 
         {/* Upload Feedback */}
         {uploadError && (
@@ -259,7 +296,7 @@ export default function DossierCanvas() {
             <div style={{ display: 'flex', justifyContent: 'center', padding: 20 }}>
               <Loader2 size={16} className="animate-spin" style={{ color: 'var(--text-disabled)' }} />
             </div>
-          ) : dossiers.length === 0 ? (
+          ) : listError ? null : dossiers.length === 0 ? (
             <div style={{
               display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
               padding: 24, border: '1px dashed var(--border)', borderRadius: 10, color: 'var(--text-disabled)',
@@ -271,7 +308,7 @@ export default function DossierCanvas() {
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto', maxHeight: '320px' }}>
               {dossiers.map((doc, idx) => (
-                <div key={idx} style={{
+                <div key={doc.id || `${doc.filename}-${idx}`} style={{
                   padding: '10px 12px',
                   background: 'var(--bg-tertiary)',
                   border: '1px solid var(--border-light)',

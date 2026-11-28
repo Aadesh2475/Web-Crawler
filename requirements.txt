@@ -26,6 +26,8 @@ faiss-cpu>=1.8.0
 # ─── Structured Storage ──────────────────────────────────────
 psycopg2-binary>=2.9.9
 sqlalchemy>=2.0.30
+redis>=5.0.0
+pypdf>=4.2.0
 
 # ─── API Layer ───────────────────────────────────────────────
 flask>=3.0.3

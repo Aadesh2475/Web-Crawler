@@ -42,8 +42,6 @@ class VectorStore:
         self.index_dir.mkdir(parents=True, exist_ok=True)
 
         self._faiss_file   = self.index_dir / "index.faiss"
-        self._mapping_file = self.index_dir / "id_mapping.json"
-
         self.index: Optional[faiss.Index] = None
         self._load_or_create()
 
@@ -51,9 +49,14 @@ class VectorStore:
 
     def _load_or_create(self) -> None:
         """Load an existing index from disk, or create a fresh one."""
-        if self._faiss_file.exists() and self._mapping_file.exists():
+        if self._faiss_file.exists():
             try:
-                self.index = faiss.read_index(str(self._faiss_file))
+                index = faiss.read_index(str(self._faiss_file))
+                if index.d != self.dim:
+                    raise ValueError(
+                        f"FAISS index dimension {index.d} does not match configured dimension {self.dim}."
+                    )
+                self.index = index
                 logger.info(
                     f"FAISS index loaded from disk "
                     f"({self.index.ntotal} vectors, dim={self.dim})."
@@ -103,6 +106,15 @@ class VectorStore:
             f"Total: {self.index.ntotal}."
         )
 
+    def missing_ids(self, article_ids: List[int]) -> List[int]:
+        """Return IDs absent from the persisted FAISS index."""
+        if not article_ids:
+            return []
+        if self.index is None or self.index.ntotal == 0:
+            return list(dict.fromkeys(article_ids))
+        indexed_ids = set(faiss.vector_to_array(self.index.id_map).tolist())
+        return [article_id for article_id in dict.fromkeys(article_ids) if article_id not in indexed_ids]
+
     def reset(self) -> None:
         """Wipe the index and start fresh."""
         self._create_new()
@@ -111,7 +123,10 @@ class VectorStore:
     # ── Read ──────────────────────────────────────────────────
 
     def search(
-        self, query_embedding: np.ndarray, top_k: int = 5
+        self,
+        query_embedding: np.ndarray,
+        top_k: int = 5,
+        allowed_ids: Optional[List[int]] = None,
     ) -> List[Tuple[int, float]]:
         """
         Return the *top_k* most-similar article IDs with their scores.
@@ -120,6 +135,7 @@ class VectorStore:
         ----------
         query_embedding : ndarray of shape (dim,) or (1, dim)
         top_k           : number of results
+        allowed_ids     : optional article IDs to restrict results to
 
         Returns
         -------
@@ -129,14 +145,28 @@ class VectorStore:
         if self.index.ntotal == 0:
             logger.warning("FAISS index is empty — no results.")
             return []
+        if top_k <= 0:
+            return []
+
+        params = None
+        if allowed_ids is not None:
+            selector_ids = np.ascontiguousarray(allowed_ids, dtype=np.int64)
+            if selector_ids.size == 0:
+                return []
+            selector = faiss.IDSelectorBatch(
+                selector_ids.size,
+                faiss.swig_ptr(selector_ids),
+            )
+            params = faiss.SearchParameters()
+            params.sel = selector
 
         query = query_embedding.astype(np.float32)
         if query.ndim == 1:
             query = query.reshape(1, -1)
         faiss.normalize_L2(query)
 
-        k = min(top_k, self.index.ntotal)
-        distances, ids = self.index.search(query, k)
+        k = min(top_k, len(allowed_ids) if allowed_ids is not None else self.index.ntotal)
+        distances, ids = self.index.search(query, k, params=params)
 
         results: List[Tuple[int, float]] = []
         for dist, art_id in zip(distances[0], ids[0]):

@@ -212,25 +212,23 @@ export default function DashboardPage() {
         <main className="main">
           <div className="main-inner">
 
-            {view === 'feed' && (
-              <>
-                {queryResult && (
-                  <QueryResult result={queryResult} onClose={() => setQueryResult(null)} />
-                )}
-                {topics.length > 0 ? (
-                  <ArticleFeed key={feedKey} topic={activeTopic} topics={topics} />
-                ) : !loading ? (
-                  <div className="empty">
-                    <div className="empty-icon">🔌</div>
-                    <p className="empty-text">
-                      {apiOnline ? 'No topics configured.' : 'Cannot reach API. Run: python main.py api'}
-                    </p>
-                  </div>
-                ) : (
-                  <ViewSkeleton />
-                )}
-              </>
-            )}
+            <div style={{ display: view === 'feed' ? 'contents' : 'none' }}>
+              {queryResult && (
+                <QueryResult result={queryResult} onClose={() => setQueryResult(null)} />
+              )}
+              {topics.length > 0 ? (
+                <ArticleFeed key={feedKey} topic={activeTopic} topics={topics} />
+              ) : !loading ? (
+                <div className="empty">
+                  <div className="empty-icon">🔌</div>
+                  <p className="empty-text">
+                    {apiOnline ? 'No topics configured.' : 'Cannot reach API. Run: python main.py api'}
+                  </p>
+                </div>
+              ) : (
+                <ViewSkeleton />
+              )}
+            </div>
 
             {view === 'analytics'  && <AnalyticsPanel activeTopic={activeTopic} />}
             {view === 'telemetry'  && <TelemetryPanel />}

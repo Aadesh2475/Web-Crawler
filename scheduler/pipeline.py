@@ -16,7 +16,7 @@ Scheduled Jobs
 
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -59,6 +59,7 @@ class PipelineOrchestrator:
         config:       dict,
         db:           DatabaseManager,
         vector_store: VectorStore,
+        embedder: Optional[EmbeddingAgent] = None,
     ):
         self.config       = config
         self.db           = db
@@ -84,7 +85,7 @@ class PipelineOrchestrator:
         self.content_filter = ContentFilter(config)
         self.social_analyzer = SocialAnalyzer()
         self.summarizer     = Summarizer(config)
-        self.embedder       = EmbeddingAgent(config)
+        self.embedder       = embedder or EmbeddingAgent(config)
         self.keyword_ext    = KeywordExtractor(top_n=10)
         self.sentiment      = SentimentAnalyzer()
         self.deduplicator   = SemanticDeduplicator(self.embedder)
