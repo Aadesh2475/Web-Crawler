@@ -71,7 +71,7 @@ def init_components(config: dict):
     vector_store = VectorStore(config)
     embedder     = EmbeddingAgent(config)
     rag          = RAGRetriever(config, embedder, vector_store, db)
-    orchestrator = PipelineOrchestrator(config, db, vector_store)
+    orchestrator = PipelineOrchestrator(config, db, vector_store, embedder)
 
     logger.info("All components ready.")
     return db, vector_store, embedder, rag, orchestrator

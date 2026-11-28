@@ -74,7 +74,12 @@ export default function KnowledgeGraph({ topic = '', onScrapeEntity }: { topic?:
   const fetchGraph = useCallback(async () => {
     setLoading(true);
     try {
+      console.log('Fetching knowledge graph with days:', days, 'focusEntity:', focusEntity || '');
       const data = await api.knowledgeGraph(days, '', focusEntity || '');
+      console.log('Knowledge graph data received:', data);
+      if (data) {
+        console.log('Nodes count:', data.nodes.length, 'Links count:', data.links.length);
+      }
       setGraphData(data);
     } catch (e) {
       console.error('Knowledge graph fetch failed:', e);
@@ -83,8 +88,9 @@ export default function KnowledgeGraph({ topic = '', onScrapeEntity }: { topic?:
     }
   }, [days, focusEntity]);
 
-  useEffect(() => { 
-    fetchGraph(); 
+  useEffect(() => {
+    console.log('KnowledgeGraph useEffect called');
+    fetchGraph();
   }, [fetchGraph]);
 
   const loadEntityDetails = async (name: string) => {
@@ -296,8 +302,8 @@ export default function KnowledgeGraph({ topic = '', onScrapeEntity }: { topic?:
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'middle';
                     ctx.fillText(
-                      label.length > 18 ? label.slice(0, 16) + '…' : label, 
-                      node.x, 
+                      label.length > 18 ? label.slice(0, 16) + '…' : label,
+                      node.x,
                       node.y + radius + fontSize + (node.is_focus ? 4 : 0)
                     );
                   }
